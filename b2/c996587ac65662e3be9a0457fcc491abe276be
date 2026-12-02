@@ -1,0 +1,44 @@
+backend/app/main.py
+  h_af746f1f05a814 10-11,17-26,33,48-49,55-65,120-121,123-127,129-134,136,138-142,147-156,161-179,190-192,300-301,309-311
+  h_af746f1f05a814 50,66,122,128,135,137,143-146,180-189,193-210,220-224,294-295,298-299,302-308,312-314,316-319,328,332-333,341-343
+backend/app/config.py
+  h_af746f1f05a814 77-115
+  h_af746f1f05a814 116-120
+backend/app/api/reconstructions.py
+  h_af746f1f05a814 1-621
+backend/app/reconstruction/alignment.py
+  h_af746f1f05a814 1-271
+backend/app/reconstruction/depth_fusion.py
+  h_af746f1f05a814 1-486
+backend/app/reconstruction/dynamic_occlusion.py
+  h_af746f1f05a814 1-187
+backend/app/reconstruction/meshing.py
+  h_af746f1f05a814 1-907
+backend/app/reconstruction/point_tracker.py
+  h_af746f1f05a814 1-468
+backend/app/reconstruction/pointcloud_projection.py
+  h_af746f1f05a814 1-426
+backend/app/reconstruction/service.py
+  h_af746f1f05a814 1-802
+backend/app/reconstruction/surface_tracking.py
+  h_af746f1f05a814 1-613
+backend/pyproject.toml
+  h_af746f1f05a814 9,14,36-45
+backend/tests/test_vggt_and_video_api.py
+  h_af746f1f05a814 1-413
+backend/tests/test_video_geometry_fusion_meshing.py
+  h_af746f1f05a814 1-617
+backend/tests/test_video_tracking_and_occlusion.py
+  h_af746f1f05a814 1-692
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b2c996587ac65662e3be9a0457fcc491abe276be",
+  "prompts": {},
+  "humans": {
+    "h_af746f1f05a814": {
+      "author": "Iorga Sebastian George <sebyiorga95@yahoo.com>"
+    }
+  }
+}
