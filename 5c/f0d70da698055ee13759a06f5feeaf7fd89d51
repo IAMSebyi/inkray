@@ -1,0 +1,43 @@
+backend/app/reconstruction/cache.py
+  h_af746f1f05a814 1-16,18-24,26-104,141-308,312-741,879
+  h_af746f1f05a814 17,25,105-140,309-311,742-878
+backend/app/inference/vggt.py
+  h_af746f1f05a814 1-433
+backend/app/reconstruction/__init__.py
+  h_af746f1f05a814 1-47
+backend/app/reconstruction/base.py
+  h_af746f1f05a814 1-43
+backend/app/reconstruction/colmap.py
+  h_af746f1f05a814 1-896
+backend/app/reconstruction/conventions.py
+  h_af746f1f05a814 1-138
+backend/app/reconstruction/models.py
+  h_af746f1f05a814 1-192
+backend/app/reconstruction/submap_ba.py
+  h_af746f1f05a814 1-1888
+backend/app/reconstruction/trajectory.py
+  h_af746f1f05a814 1-877
+backend/app/reconstruction/vipe.py
+  h_af746f1f05a814 1-851
+backend/scripts/smoke_vggt.py
+  h_af746f1f05a814 1-91
+backend/tests/test_colmap_reconstructor.py
+  h_af746f1f05a814 1-425
+backend/tests/test_reconstruction_trajectory.py
+  h_af746f1f05a814 1-440
+backend/tests/test_submap_ba.py
+  h_af746f1f05a814 1-623
+backend/tests/test_vipe_reconstructor.py
+  h_af746f1f05a814 1-227
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5cf0d70da698055ee13759a06f5feeaf7fd89d51",
+  "prompts": {},
+  "humans": {
+    "h_af746f1f05a814": {
+      "author": "Iorga Sebastian George <sebyiorga95@yahoo.com>"
+    }
+  }
+}
