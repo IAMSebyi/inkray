@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { detectImageFormatFromBytes, validateImageFile } from './fileValidation';
+import {
+  detectImageFormatFromBytes,
+  isVideoFile,
+  validateImageFile,
+  validateVideoFile,
+} from './fileValidation';
 
 describe('fileValidation', () => {
   describe('validateImageFile', () => {
@@ -58,6 +63,34 @@ describe('fileValidation', () => {
       expect(detectImageFormatFromBytes(fakeBytes)).toBeNull();
 
       expect(detectImageFormatFromBytes(new Uint8Array([0xff, 0xd8]))).toBeNull();
+    });
+  });
+
+  describe('validateVideoFile', () => {
+    it('accepts MP4, MOV, and WebM files within limits', () => {
+      expect(validateVideoFile({ name: 'clip.mp4', type: 'video/mp4', size: 4096 })).toEqual({
+        valid: true,
+      });
+      expect(isVideoFile({ name: 'MOV_01.MOV', type: '' })).toBe(true);
+      expect(validateVideoFile({ name: 'clip.webm', type: 'video/webm', size: 1024 })).toEqual({
+        valid: true,
+      });
+    });
+
+    it('accepts large video files and rejects empty or unsupported files', () => {
+      expect(validateVideoFile({ name: 'empty.mp4', type: 'video/mp4', size: 0 }).valid).toBe(
+        false,
+      );
+      expect(
+        validateVideoFile({
+          name: 'huge.mp4',
+          type: 'video/mp4',
+          size: 10 * 1024 * 1024 * 1024,
+        }),
+      ).toEqual({ valid: true });
+      expect(validateVideoFile({ name: 'image.png', type: 'image/png', size: 512 }).valid).toBe(
+        false,
+      );
     });
   });
 });

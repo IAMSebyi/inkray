@@ -14,7 +14,10 @@ export const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefine
 export interface ModelAvailability {
   default_geometry: GeometryModel;
   default_normal?: NormalModel;
-  unavailable: Partial<Record<AnyModelId, string>>;
+  unavailable: Partial<Record<AnyModelId | 'tapnextpp', string>>;
+  video_backends?: string[];
+  point_trackers?: string[];
+  open3d_available?: boolean;
 }
 
 export async function getModelAvailability(signal: AbortSignal): Promise<ModelAvailability | null> {
@@ -38,6 +41,10 @@ export async function getModelAvailability(signal: AbortSignal): Promise<ModelAv
     default_geometry: models.default_geometry,
     default_normal: defaultNormal,
     unavailable: models.unavailable,
+    video_backends: Array.isArray(models.video_backends) ? models.video_backends : undefined,
+    point_trackers: Array.isArray(models.point_trackers) ? models.point_trackers : undefined,
+    open3d_available:
+      typeof models.open3d_available === 'boolean' ? models.open3d_available : undefined,
   };
 }
 

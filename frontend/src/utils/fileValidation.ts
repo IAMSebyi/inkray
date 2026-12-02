@@ -122,3 +122,39 @@ export function detectImageFormatFromBytes(bytes: Uint8Array): SupportedImageMim
   }
   return null;
 }
+
+export const SUPPORTED_VIDEO_EXTENSIONS: readonly string[] = [
+  '.mp4',
+  '.m4v',
+  '.mov',
+  '.webm',
+  '.mkv',
+];
+
+export const VIDEO_FILE_ACCEPT =
+  'video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.m4v,.mov,.webm,.mkv';
+
+export type VideoValidationResult = { valid: true } | { valid: false; error: string };
+
+export function isVideoFile(file: Pick<File, 'name' | 'type'>): boolean {
+  const ext = getLowercaseExtension(file.name);
+  if (SUPPORTED_VIDEO_EXTENSIONS.includes(ext)) {
+    return true;
+  }
+  return file.type.trim().toLowerCase().startsWith('video/');
+}
+
+export function validateVideoFile(
+  file: Pick<File, 'name' | 'type' | 'size'>,
+): VideoValidationResult {
+  if (file.size <= 0) {
+    return { valid: false, error: `"${file.name}" is empty and cannot be imported.` };
+  }
+  if (!isVideoFile(file)) {
+    return {
+      valid: false,
+      error: `Unsupported video "${file.name}". Please choose an MP4, MOV, WebM, or MKV file.`,
+    };
+  }
+  return { valid: true };
+}

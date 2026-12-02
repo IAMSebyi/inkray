@@ -149,10 +149,18 @@ export const APPEARANCE_MODELS = {
   'iid-in-the-wild': 'IID-in-the-Wild',
 } as const;
 
+export const VIDEO_MODELS = {
+  vggt: 'VGGT-1B (Commercial)',
+  'vggt-nc': 'VGGT-1B (Non-Commercial)',
+  vipe: 'NVIDIA ViPE + GeoCalib + MoGe-3',
+  colmap: 'COLMAP SfM + RANSAC Depth',
+} as const;
+
 export type GeometryModel = keyof typeof GEOMETRY_MODELS;
 export type NormalModel = keyof typeof NORMAL_MODELS;
 export type AppearanceModel = keyof typeof APPEARANCE_MODELS;
-export type AnyModelId = GeometryModel | NormalModel | AppearanceModel;
+export type VideoModel = keyof typeof VIDEO_MODELS;
+export type AnyModelId = GeometryModel | NormalModel | AppearanceModel | VideoModel;
 
 export const MODEL_USAGE = {
   'moge-3': 'Commercial use allowed',
@@ -162,16 +170,25 @@ export const MODEL_USAGE = {
   'marigold-v2': 'Commercial use allowed',
   'latent-intrinsics': 'Non-commercial',
   'iid-in-the-wild': 'Non-commercial (academic use only)',
+  vggt: 'Commercial use allowed (Meta VGGT-1B-Commercial; non-military)',
+  'vggt-nc': 'Non-commercial research license (facebook/VGGT-1B; no HF login required)',
+  vipe: 'Commercial-safe path (ViPE Apache-2.0, GeoCalib CC-BY-4.0, MoGe-3 MIT)',
+  colmap: 'Commercial use allowed (BSD-3-Clause)',
 } as const satisfies Record<AnyModelId, string>;
 
 export const MODEL_OPTION_NOTES: Partial<Record<AnyModelId, string>> = {
   'latent-intrinsics': 'non-commercial',
   'iid-in-the-wild': 'non-commercial',
+  'vggt-nc': 'non-commercial',
 };
 
 export const MODEL_DOWNLOAD_NOTES: Partial<Record<AnyModelId, string>> = {
   'marigold-v2':
     'The first run downloads up to about 43 GB of weights. Albedo and Normals share the 41 GB Qwen download.',
+  vggt: 'Requires Hugging Face authentication (`huggingface-cli login`) after accepting `facebook/VGGT-1B-Commercial` terms.',
+  'vggt-nc':
+    'Downloads public `facebook/VGGT-1B` weights (~4.7 GB) without Hugging Face authentication (non-commercial research license).',
+  vipe: 'Runs `nvidia-vipe` (`pose_only_long` + GeoCalib) via local CLI or WSL2 (`INKRAY_VIPE_COMMAND`) paired with MoGe-3.',
 };
 
 export interface AppearanceMetadata {

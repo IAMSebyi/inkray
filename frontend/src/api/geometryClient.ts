@@ -68,13 +68,12 @@ export async function inferGeometryMetadata(
   return (await response.json()) as GeometryMetadata;
 }
 
-export async function fetchGeometryForImage(
+export async function hydrateGeometryDataFromMetadata(
   image: LoadedImage,
-  model: GeometryModel | undefined,
+  metadata: GeometryMetadata,
   signal?: AbortSignal,
-  options?: GeometryRequestOptions,
+  fallbackModel?: GeometryModel,
 ): Promise<GeometryData> {
-  const metadata = await inferGeometryMetadata(image.sourceFile, model, signal, options);
   const { inference_width: width, inference_height: height, id } = metadata;
   const pixelCount = width * height;
 
@@ -112,7 +111,7 @@ export async function fetchGeometryForImage(
 
   return {
     imageId: image.id,
-    metadata: { ...metadata, model: metadata.model ?? model },
+    metadata: { ...metadata, model: metadata.model ?? fallbackModel },
     depth,
     points,
     mask,
@@ -120,6 +119,16 @@ export async function fetchGeometryForImage(
     colors,
     previews,
   };
+}
+
+export async function fetchGeometryForImage(
+  image: LoadedImage,
+  model: GeometryModel | undefined,
+  signal?: AbortSignal,
+  options?: GeometryRequestOptions,
+): Promise<GeometryData> {
+  const metadata = await inferGeometryMetadata(image.sourceFile, model, signal, options);
+  return hydrateGeometryDataFromMetadata(image, metadata, signal, model);
 }
 
 interface BackendVec2 {

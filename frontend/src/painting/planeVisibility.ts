@@ -243,7 +243,6 @@ export function computeMaskIoU(predicted: Uint8Array, truth: Uint8Array): number
   return union === 0 ? 1 : intersection / union;
 }
 
-// Keep unused vecSub helper referenced cleanly.
 export function distancePointToPlane(point: Vec3Tuple, frame: PlaneFrame): number {
   return Math.abs(vecDot(frame.normal, vecSub(point, frame.origin)));
 }
