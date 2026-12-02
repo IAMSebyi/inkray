@@ -16,10 +16,19 @@ import type {
   PaintMode,
   Point2D,
   Size2D,
+  VideoModel,
   ViewMode,
   ViewportTransform,
   ZoomMode,
 } from '../types/editor';
+import type {
+  DepthFusionParams,
+  MeshBuildParams,
+  PoseMode,
+  VideoArtworkPlacement,
+  VideoGeometryMode,
+  VideoSurfaceAnchor,
+} from '../types/video';
 import type { CursorStore } from './cursorStore';
 import type { EditorState } from './editorReducer';
 
@@ -27,13 +36,16 @@ export interface EditorContextValue {
   state: EditorState;
   cursorStore: CursorStore;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
+  videoFileInputRef: React.RefObject<HTMLInputElement | null>;
   artworkFileInputRef: React.RefObject<HTMLInputElement | null>;
   brushEngineRef: React.RefObject<BrushEngine>;
   imageBrushEngineRef: React.RefObject<ImageSpaceBrushEngine>;
   paintRendererRef: React.RefObject<PlanarPaintRenderer | null>;
   openFilePicker: () => void;
+  openVideoFilePicker: () => void;
   openArtworkFilePicker: () => void;
   importFile: (file: File) => Promise<void>;
+  importVideo: (file: File) => Promise<void>;
   importArtworkFile: (file: File) => Promise<void>;
   clearError: () => void;
   setViewportSize: (size: Size2D) => void;
@@ -107,6 +119,55 @@ export interface EditorContextValue {
   undoPaint: () => void;
   redoPaint: () => void;
   exportPng: () => Promise<void>;
+  setVideoFrameIndex: (frameIndex: number) => void;
+  setVideoPlaying: (playing: boolean) => void;
+  previewVideoKeyframes: (targetCount?: number) => Promise<void>;
+  reconstructVideo: (
+    targetKeyframes?: number,
+    poseMode?: PoseMode | boolean,
+    backend?: VideoModel,
+  ) => Promise<void>;
+  cancelVideoReconstruction: () => void;
+  setVideoBackend: (backend: VideoModel) => void;
+  setVideoPoseMode: (poseMode: PoseMode) => void;
+  setVideoGeometryMode: (mode: VideoGeometryMode) => void;
+  enterVideoStillFrame: (
+    frameIndex?: number,
+    options?: { activateTool?: EditorTool; preferAlignedMono?: boolean },
+  ) => Promise<void>;
+  exitVideoStillToPlayback: (playAfter?: boolean) => void;
+  removeVideoFrameSession: (frameIndex: number) => void;
+  runAlignedFrameGeometry: () => Promise<void>;
+  setFusionParams: (patch: Partial<DepthFusionParams>) => void;
+  runVideoDepthFusion: () => Promise<void>;
+  cancelVideoDepthFusion: () => void;
+  setMeshParams: (patch: Partial<MeshBuildParams>) => void;
+  buildVideoMesh: () => Promise<void>;
+  loadVideoKeyframeDepth: (frameIndex: number) => Promise<void>;
+  selectVideoSurfaceAtPoint: (imagePoint: Point2D) => Promise<void>;
+  clearVideoSurfaceSelection: () => void;
+  placeArtworkOnVideoSurface: (
+    artworkId: string,
+    options?: { anchor?: VideoSurfaceAnchor; imagePoint?: Point2D },
+  ) => Promise<void>;
+  updateVideoPlacement: (placement: VideoArtworkPlacement, recordHistory?: boolean) => void;
+  setActiveVideoPlacement: (placementId: string | null) => void;
+  toggleVideoPlacementVisibility: (placementId: string) => void;
+  removeVideoPlacement: (placementId: string) => void;
+  reanchorVideoPlacementAtPoint: (placementId: string, imagePoint: Point2D) => Promise<void>;
+  reorderVideoPlacements: (fromIndex: number, toIndex: number) => void;
+  trackVideoPlacementSurface: (
+    placementId: string,
+    mode: 'static_stabilize' | 'dynamic_object',
+    trackerBackend?: 'auto' | 'tapnextpp' | 'lk',
+  ) => Promise<void>;
+  clearVideoPlacementTracking: (placementId: string) => void;
+  runVideoDynamicOcclusion: (options?: {
+    frameStride?: number;
+    maxWidth?: number;
+  }) => Promise<void>;
+  cancelVideoDynamicOcclusion: () => void;
+  setVideoOcclusionEnabled: (enabled: boolean) => void;
 }
 
 export const EditorContext = createContext<EditorContextValue | null>(null);

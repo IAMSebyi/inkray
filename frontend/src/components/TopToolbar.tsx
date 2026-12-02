@@ -3,6 +3,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  Film,
   FolderOpen,
   ImagePlus,
   Maximize2,
@@ -64,6 +65,7 @@ export function TopToolbar() {
   const {
     state,
     openFilePicker,
+    openVideoFilePicker,
     openArtworkEditor,
     returnToPhoto,
     fitToScreen,
@@ -85,6 +87,9 @@ export function TopToolbar() {
   } = useEditor();
 
   const hasImage = state.image !== null;
+  const hasVideoSession = state.video.data !== null;
+  const isVideoPlayback = hasVideoSession && !hasImage;
+  const hasVideoRecon = hasVideoSession && state.video.reconstruction !== null;
   const isArtworkMode = state.workspaceMode === 'artwork';
   const activeArtwork = PaintDocument.getActiveArtwork(state.paint);
   const geometryData = state.geometry.data;
@@ -96,19 +101,25 @@ export function TopToolbar() {
   const isPointCloudMode =
     !isArtworkMode &&
     (state.viewMode === 'pointcloud' || state.viewMode === 'mesh') &&
-    geometryData !== null;
+    (geometryData !== null || hasVideoRecon || state.video.mesh !== null);
   const hasOverlays =
     state.paint.surfaces.length > 0 ||
     state.paint.imageStrokes.length > 0 ||
-    state.paint.artworkPlacements.length > 0;
+    state.paint.artworkPlacements.length > 0 ||
+    state.video.placements.length > 0 ||
+    state.video.selectedSurface !== null;
   const isCleanPreview = state.paint.cleanPreview;
   const zoomDisabled = isArtworkMode || !hasImage || isPointCloudMode;
   const canUndo = isArtworkMode
     ? ArtworkModel.canUndo(activeArtwork)
-    : PaintDocument.canUndo(state.paint);
+    : isVideoPlayback
+      ? state.video.undoStack.length > 0
+      : PaintDocument.canUndo(state.paint);
   const canRedo = isArtworkMode
     ? ArtworkModel.canRedo(activeArtwork)
-    : PaintDocument.canRedo(state.paint);
+    : isVideoPlayback
+      ? state.video.redoStack.length > 0
+      : PaintDocument.canRedo(state.paint);
   const canExport = hasImage && !state.isExporting;
   const zoomLabel = isArtworkMode
     ? 'Art'
@@ -143,6 +154,17 @@ export function TopToolbar() {
         >
           <FolderOpen size={14} strokeWidth={1.75} />
           <span>{hasImage ? 'Replace Image' : 'Import Image'}</span>
+        </button>
+
+        <button
+          type="button"
+          className="toolbar-button"
+          onClick={(e) => blurAfterAction(e, openVideoFilePicker)}
+          title={hasVideoSession ? 'Replace loaded video clip' : 'Import MP4 / MOV / WebM video'}
+          disabled={state.isLoading}
+        >
+          <Film size={14} strokeWidth={1.75} />
+          <span>{hasVideoSession ? 'Replace Video' : 'Import Video'}</span>
         </button>
 
         {isGeneratingGeometry ? (
@@ -243,11 +265,17 @@ export function TopToolbar() {
           }
           aria-pressed={isArtworkMode}
           title={
-            isArtworkMode ? 'Return to photograph viewport' : 'Open 2D transparent artwork canvas'
+            isArtworkMode
+              ? isVideoPlayback
+                ? 'Return to video viewport'
+                : hasVideoSession
+                  ? 'Return to paused video frame'
+                  : 'Return to photograph viewport'
+              : 'Open 2D transparent artwork canvas'
           }
         >
           <ImagePlus size={14} strokeWidth={1.75} />
-          <span>{isArtworkMode ? 'Photo View' : 'Artwork'}</span>
+          <span>{isArtworkMode ? (hasVideoSession ? 'Video View' : 'Photo View') : 'Artwork'}</span>
         </button>
 
         <button
@@ -291,14 +319,25 @@ export function TopToolbar() {
           {VIEW_MODE_OPTIONS.map((option) => {
             const { mode } = option;
             const isAppearanceMode = mode === 'albedo' || mode === 'shading' || mode === 'residual';
-            const optionDisabled =
-              isArtworkMode ||
-              !hasImage ||
-              (isAppearanceMode
-                ? !appearanceData?.previews[mode]
-                : mode !== 'rgb' && !hasGeometry) ||
-              (mode === 'normals' && !geometryData?.previews.normals);
+            const optionDisabled = isArtworkMode
+              ? true
+              : isVideoPlayback
+                ? !(
+                    mode === 'rgb' ||
+                    ((mode === 'pointcloud' || mode === 'depth') && hasVideoRecon) ||
+                    (mode === 'mesh' && state.video.mesh !== null)
+                  )
+                : !hasImage ||
+                  (isAppearanceMode
+                    ? !appearanceData?.previews[mode]
+                    : mode === 'mesh'
+                      ? !hasGeometry && state.video.mesh === null
+                      : mode === 'pointcloud'
+                        ? !hasGeometry && !hasVideoRecon
+                        : mode !== 'rgb' && !hasGeometry) ||
+                  (mode === 'normals' && !geometryData?.previews.normals);
             const comparisonUnavailable = mode === 'depth-difference' && !geometryComparison;
+            const label = isVideoPlayback && mode === 'rgb' ? 'Video' : option.label;
 
             return (
               <button
@@ -310,7 +349,7 @@ export function TopToolbar() {
                 aria-pressed={state.viewMode === option.mode}
                 title={option.title}
               >
-                {option.label}
+                {label}
               </button>
             );
           })}

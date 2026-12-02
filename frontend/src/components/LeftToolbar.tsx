@@ -1,4 +1,4 @@
-import { Eraser, Hand, MousePointer2, Paintbrush } from 'lucide-react';
+import { Crosshair, Eraser, Hand, MousePointer2, Paintbrush } from 'lucide-react';
 import { useEditor } from '../hooks/useEditor';
 import { PaintDocument } from '../painting/paintDocument';
 import type { EditorTool } from '../types/editor';
@@ -9,10 +9,17 @@ export function LeftToolbar() {
   const isArtworkMode = state.workspaceMode === 'artwork';
   const activeArtwork = PaintDocument.getActiveArtwork(state.paint);
   const hasImage = state.image !== null;
+  const isVideoPlayback = state.video.data !== null && !hasImage;
+  const hasVideoRecon = isVideoPlayback && state.video.reconstruction !== null;
   const isPointCloud =
-    (state.viewMode === 'pointcloud' || state.viewMode === 'mesh') && state.geometry.data !== null;
-  const canPaint = isArtworkMode ? activeArtwork?.kind === 'drawn' : hasImage && !isPointCloud;
+    (state.viewMode === 'pointcloud' || state.viewMode === 'mesh') &&
+    (state.geometry.data !== null || hasVideoRecon || state.video.mesh !== null);
+  const canPaint = isArtworkMode
+    ? activeArtwork?.kind === 'drawn'
+    : (hasImage || isVideoPlayback) && !isPointCloud;
   const canHand = !isArtworkMode && hasImage && !isPointCloud;
+  const canSelectSurface =
+    isVideoPlayback && !isArtworkMode && hasVideoRecon && state.viewMode === 'rgb';
 
   const handleSelectTool = (event: React.MouseEvent<HTMLButtonElement>, tool: EditorTool) => {
     event.currentTarget.blur();
@@ -48,6 +55,26 @@ export function LeftToolbar() {
         >
           <Hand size={16} strokeWidth={1.75} />
         </button>
+
+        {isVideoPlayback && (
+          <button
+            type="button"
+            className={`tool-button ${!canSelectSurface ? 'is-disabled' : ''} ${
+              state.activeTool === 'select-surface' ? 'is-active' : ''
+            }`}
+            disabled={!canSelectSurface}
+            onClick={(e) => handleSelectTool(e, 'select-surface')}
+            aria-label="Select Surface tool"
+            aria-pressed={state.activeTool === 'select-surface'}
+            title={
+              !hasVideoRecon
+                ? 'Select Surface (S) - Reconstruct video first'
+                : 'Select Surface Anchor (S)'
+            }
+          >
+            <Crosshair size={16} strokeWidth={1.75} />
+          </button>
+        )}
       </div>
 
       <div className="tool-rail-divider" aria-hidden="true" />
@@ -67,11 +94,13 @@ export function LeftToolbar() {
               ? activeArtwork?.kind === 'drawn'
                 ? 'Artwork Brush (B)'
                 : 'Imported artwork is read-only'
-              : !hasImage
-                ? 'Brush (B) - import an image first'
+              : !hasImage && !isVideoPlayback
+                ? 'Brush (B) - import an image or video first'
                 : isPointCloud
                   ? 'Brush (B) - switch to RGB view first'
-                  : 'Brush (B)'
+                  : isVideoPlayback
+                    ? 'Brush on paused video frame (B)'
+                    : 'Brush (B)'
           }
         >
           <Paintbrush size={16} strokeWidth={1.75} />
@@ -91,11 +120,13 @@ export function LeftToolbar() {
               ? activeArtwork?.kind === 'drawn'
                 ? 'Artwork Eraser (E)'
                 : 'Imported artwork is read-only'
-              : !hasImage
-                ? 'Eraser (E) - import an image first'
+              : !hasImage && !isVideoPlayback
+                ? 'Eraser (E) - import an image or video first'
                 : isPointCloud
                   ? 'Eraser (E) - switch to RGB view first'
-                  : 'Eraser (E)'
+                  : isVideoPlayback
+                    ? 'Eraser on paused video frame (E)'
+                    : 'Eraser (E)'
           }
         >
           <Eraser size={16} strokeWidth={1.75} />

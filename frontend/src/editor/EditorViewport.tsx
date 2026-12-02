@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EmptyViewportState } from '../components/EmptyViewportState';
 import { ErrorBanner } from '../components/ErrorBanner';
+import { VideoPlayerSurface } from '../components/VideoPlayerSurface';
+import { VideoTimelineBar } from '../components/VideoTimelineBar';
 import { classifyAndAnchorSurface } from '../geometry/autoSurfaceAnchor';
 import { parseNormalizedIntrinsics } from '../geometry/geometryAccess';
 import { useDevicePixelRatio } from '../hooks/useDevicePixelRatio';
@@ -20,6 +22,7 @@ import { getEffectiveFootprint, type PlanarDecalSurface } from '../painting/plan
 import { PlanarPaintRenderer } from '../painting/planarPaintRenderer';
 import type { Point2D, Size2D, ViewportTransform } from '../types/editor';
 import { PointCloudViewer } from './PointCloudViewer';
+import { VideoArtworkRenderer } from './VideoArtworkRenderer';
 import {
   buildBrushCursorPreview,
   buildPlacementGizmoOverlay,
@@ -114,6 +117,8 @@ export function EditorViewport({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const paintHostRef = useRef<HTMLDivElement | null>(null);
+  const worldPreviewHostRef = useRef<HTMLDivElement | null>(null);
+  const worldPreviewRendererRef = useRef<VideoArtworkRenderer | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [isPanning, setIsPanning] = useState(false);
@@ -220,6 +225,14 @@ export function EditorViewport({
     const livePreviewPlacement = placementDragRef.current.active
       ? placementDragRef.current.previewPlacement
       : null;
+
+    const previewHost = worldPreviewHostRef.current;
+    if (previewHost && image) {
+      const t = liveTransformRef.current;
+      previewHost.style.width = `${image.metadata.width}px`;
+      previewHost.style.height = `${image.metadata.height}px`;
+      previewHost.style.transform = `translate(${t.panX}px, ${t.panY}px) scale(${t.zoom})`;
+    }
 
     if (viewMode === 'rgb' && image !== null && paintRenderer !== null && webGlDirtyRef.current) {
       webGlDirtyRef.current = false;
@@ -957,12 +970,98 @@ export function EditorViewport({
     }
   };
 
+  const isVideoMode = state.video.data !== null && state.image === null;
+  const hasVideoSession = state.video.data !== null;
   const isPointCloudMode =
-    (state.viewMode === 'pointcloud' || state.viewMode === 'mesh') && state.geometry.data !== null;
-  const isPaintWebGlVisible = !isPointCloudMode && state.viewMode === 'rgb' && state.image !== null;
+    (state.viewMode === 'pointcloud' || state.viewMode === 'mesh') &&
+    (state.geometry.data !== null ||
+      state.video.reconstruction !== null ||
+      state.video.mesh !== null);
+  const isPaintWebGlVisible =
+    !isVideoMode && !isPointCloudMode && state.viewMode === 'rgb' && state.image !== null;
+
+  const otherFrameLayers = useMemo(
+    () =>
+      state.video.isEditingStillFrame
+        ? state.video.compiledWorldLayers.filter(
+            (layer) => layer.sourceFrameIndex !== state.video.activeFrameIndex,
+          )
+        : [],
+    [
+      state.video.isEditingStillFrame,
+      state.video.compiledWorldLayers,
+      state.video.activeFrameIndex,
+    ],
+  );
+  const hasCrossFrameWorldPreview =
+    isPaintWebGlVisible &&
+    state.video.isEditingStillFrame &&
+    state.video.reconstruction !== null &&
+    (otherFrameLayers.length > 0 || state.video.placements.length > 0);
+
+  useEffect(() => {
+    if (!hasCrossFrameWorldPreview) {
+      worldPreviewRendererRef.current?.dispose();
+      worldPreviewRendererRef.current = null;
+      return;
+    }
+    const host = worldPreviewHostRef.current;
+    if (!host || worldPreviewRendererRef.current) {
+      return;
+    }
+    const renderer = new VideoArtworkRenderer(host);
+    worldPreviewRendererRef.current = renderer;
+    return () => {
+      renderer.dispose();
+      if (worldPreviewRendererRef.current === renderer) {
+        worldPreviewRendererRef.current = null;
+      }
+    };
+  }, [hasCrossFrameWorldPreview]);
+
+  useEffect(() => {
+    const renderer = worldPreviewRendererRef.current;
+    const previewHost = worldPreviewHostRef.current;
+    const recon = state.video.reconstruction;
+    const img = state.image;
+    if (!renderer || !previewHost || !hasCrossFrameWorldPreview || !recon || !img) {
+      return;
+    }
+    const t = liveTransformRef.current;
+    previewHost.style.width = `${img.metadata.width}px`;
+    previewHost.style.height = `${img.metadata.height}px`;
+    previewHost.style.transform = `translate(${t.panX}px, ${t.panY}px) scale(${t.zoom})`;
+    renderer.setSize(img.metadata.width, img.metadata.height);
+    renderer.syncSceneResources({
+      placements: state.video.placements,
+      bakedLayers: otherFrameLayers,
+      artworks: state.paint.artworks,
+      keyframeGeometries: state.video.keyframeGeometries,
+      reconstructedMesh: state.video.mesh,
+      reconstructionId: recon.metadata.reconstruction_id,
+    });
+    const pose =
+      recon.metadata.poses.find((p) => p.frame_index === state.video.activeFrameIndex) ?? null;
+    renderer.renderAtPose(pose, {
+      occlusion: state.video.occlusion,
+      occlusionEnabled: state.video.occlusionEnabled,
+    });
+  }, [
+    hasCrossFrameWorldPreview,
+    otherFrameLayers,
+    state.image,
+    state.paint.artworks,
+    state.video.activeFrameIndex,
+    state.video.keyframeGeometries,
+    state.video.mesh,
+    state.video.occlusion,
+    state.video.occlusionEnabled,
+    state.video.placements,
+    state.video.reconstruction,
+  ]);
 
   const cursorModeClass =
-    !state.image || isPointCloudMode
+    (!state.image && !isVideoMode) || isPointCloudMode
       ? 'cursor-default'
       : isPanning
         ? 'cursor-grabbing'
@@ -1021,10 +1120,16 @@ export function EditorViewport({
         style={isPaintWebGlVisible ? undefined : { display: 'none' }}
       />
 
+      <div
+        ref={worldPreviewHostRef}
+        className="still-world-preview-host"
+        style={hasCrossFrameWorldPreview ? undefined : { display: 'none' }}
+      />
+
       <canvas
         ref={canvasRef}
         className="viewport-canvas"
-        style={isPointCloudMode ? { display: 'none' } : undefined}
+        style={isPointCloudMode || isVideoMode ? { display: 'none' } : undefined}
         onMouseDown={handleMouseDown}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -1033,20 +1138,36 @@ export function EditorViewport({
         onPointerLeave={handlePointerLeave}
       />
 
-      {isPointCloudMode && state.geometry.data && (
-        <PointCloudViewer
-          key={state.geometry.data.metadata.id}
-          geometry={state.geometry.data}
-          mode={state.viewMode === 'mesh' ? 'mesh' : 'points'}
-          onModeChange={(nextMode) => setViewMode(nextMode === 'mesh' ? 'mesh' : 'pointcloud')}
-        />
-      )}
+      {isVideoMode && !isPointCloudMode && <VideoPlayerSurface />}
 
-      {!state.image && !state.isLoading && <EmptyViewportState />}
+      {isPointCloudMode &&
+        (state.geometry.data || state.video.reconstruction || state.video.mesh) && (
+          <PointCloudViewer
+            key={
+              state.geometry.data?.metadata.id ??
+              state.video.mesh?.meshId ??
+              state.video.reconstruction?.metadata.reconstruction_id ??
+              'empty'
+            }
+            geometry={state.geometry.data}
+            reconstruction={state.video.reconstruction}
+            fusion={state.video.fusion}
+            reconstructedMesh={state.video.mesh}
+            activeFrameIndex={state.video.activeFrameIndex}
+            mode={state.viewMode === 'mesh' ? 'mesh' : 'points'}
+            onModeChange={(nextMode) => setViewMode(nextMode === 'mesh' ? 'mesh' : 'pointcloud')}
+          />
+        )}
+
+      {hasVideoSession && <VideoTimelineBar />}
+
+      {!state.image && !state.video.data && !state.isLoading && <EmptyViewportState />}
 
       {state.isLoading && (
         <div className="viewport-loading-overlay" aria-live="polite">
-          <div className="loading-pill">Loading image...</div>
+          <div className="loading-pill">
+            {state.video.status === 'loading' ? 'Importing video...' : 'Loading image...'}
+          </div>
         </div>
       )}
 
@@ -1054,7 +1175,9 @@ export function EditorViewport({
         <div className="drop-overlay" aria-hidden="true">
           <div className="drop-overlay-frame">
             <span className="drop-overlay-label">
-              {state.image ? 'Drop JPEG or PNG to replace image' : 'Drop JPEG or PNG to open'}
+              {state.image || state.video.data
+                ? 'Drop image or video (JPEG, PNG, MP4) to replace'
+                : 'Drop JPEG, PNG, or MP4 to open'}
             </span>
           </div>
         </div>

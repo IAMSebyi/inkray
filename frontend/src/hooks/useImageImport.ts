@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isVideoFile } from '../utils/fileValidation';
 import { useEditor } from './useEditor';
 
 function hasDraggedFiles(dataTransfer: DataTransfer | null): boolean {
@@ -9,7 +10,7 @@ function hasDraggedFiles(dataTransfer: DataTransfer | null): boolean {
 }
 
 export function useImageImport() {
-  const { importFile } = useEditor();
+  const { importFile, importVideo } = useEditor();
   const [isDragActive, setIsDragActive] = useState(false);
   const dragDepthRef = useRef(0);
 
@@ -84,10 +85,14 @@ export function useImageImport() {
 
       const file = event.dataTransfer.files[0];
       if (file) {
-        void importFile(file);
+        if (isVideoFile(file)) {
+          void importVideo(file);
+        } else {
+          void importFile(file);
+        }
       }
     },
-    [importFile],
+    [importFile, importVideo],
   );
 
   return {

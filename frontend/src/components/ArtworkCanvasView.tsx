@@ -26,7 +26,13 @@ export function ArtworkCanvasView() {
     commitArtworkStroke,
     clearActiveArtwork,
     placeArtworkAtImagePoint,
+    placeArtworkOnVideoSurface,
   } = useEditor();
+
+  const hasVideo = state.video.data !== null && !state.image;
+  const hasVideoStillEdit = state.video.data !== null && state.image !== null;
+  const canPlaceOnTarget =
+    state.image !== null || (hasVideo && state.video.reconstruction !== null);
 
   const dpr = useDevicePixelRatio();
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -345,10 +351,22 @@ export function ArtworkCanvasView() {
             type="button"
             className="toolbar-button"
             onClick={() => returnToPhoto()}
-            title="Return to photograph viewport"
+            title={
+              hasVideoStillEdit
+                ? 'Return to paused video frame'
+                : hasVideo
+                  ? 'Return to video viewport'
+                  : 'Return to photograph viewport'
+            }
           >
             <ArrowLeft size={14} strokeWidth={1.75} />
-            <span>Return to Photo</span>
+            <span>
+              {hasVideoStillEdit
+                ? 'Return to Frame'
+                : hasVideo
+                  ? 'Return to Video'
+                  : 'Return to Photo'}
+            </span>
           </button>
 
           {activeArtwork && (
@@ -441,12 +459,22 @@ export function ArtworkCanvasView() {
             <button
               type="button"
               className="toolbar-button toolbar-button-primary"
-              disabled={!state.image}
-              onClick={() => placeArtworkAtImagePoint(activeArtwork.id)}
+              disabled={!canPlaceOnTarget}
+              onClick={() => {
+                if (hasVideo) {
+                  void placeArtworkOnVideoSurface(activeArtwork.id).then(() => returnToPhoto());
+                } else {
+                  placeArtworkAtImagePoint(activeArtwork.id);
+                }
+              }}
               title={
-                state.image
-                  ? 'Place artwork automatically onto the photograph'
-                  : 'Import a photograph first to place artwork'
+                hasVideo
+                  ? state.video.reconstruction
+                    ? 'Place artwork onto selected video surface'
+                    : 'Reconstruct the video scene first to place artwork'
+                  : state.image
+                    ? 'Place artwork automatically onto the photograph'
+                    : 'Import a photograph or video first to place artwork'
               }
             >
               {state.activeTool === 'eraser' ? (
@@ -454,7 +482,7 @@ export function ArtworkCanvasView() {
               ) : (
                 <Paintbrush size={14} strokeWidth={1.75} />
               )}
-              <span>Place on Photo</span>
+              <span>{hasVideo ? 'Place on Video' : 'Place on Photo'}</span>
             </button>
           )}
         </div>

@@ -2,13 +2,21 @@ import { RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { buildFilteredReconstructionCloud } from '../geometry/cameraConventions';
 import { ImageMeshBuilder } from '../geometry/imageMeshBuilder';
 import type { GeometryData } from '../types/editor';
+import type {
+  DepthFusionData,
+  VideoReconstructedMesh,
+  VideoReconstructionData,
+} from '../types/video';
+import { type CameraTrajectoryHandle, createCameraTrajectoryGroup } from './cameraTrajectoryGroup';
 import {
   DEFAULT_POINT_BUDGET,
   buildPointCloudAttributes,
   computeInitialCameraPose,
   computePointCloudStride,
+  opencvPointToThreejs,
 } from './pointCloudBuilder';
 import { pickPointInObject3D } from './pointCloudPicking';
 
@@ -59,16 +67,72 @@ function createPivotMarker(): PivotMarkerHandle {
 }
 
 interface PointCloudViewerProps {
-  geometry: GeometryData;
+  geometry?: GeometryData | null;
+  reconstruction?: VideoReconstructionData | null;
+  fusion?: DepthFusionData | null;
+  reconstructedMesh?: VideoReconstructedMesh | null;
+  activeFrameIndex?: number;
   mode?: ViewMode3D;
   onModeChange?: (mode: ViewMode3D) => void;
 }
 
 type DensityMode = 'auto' | 'full';
 type ViewMode3D = 'points' | 'mesh';
+type CloudSource = 'fused' | 'vggt';
+type MeshSource = 'scene_3d' | 'frame_25d';
+
+const DEFAULT_INTRINSICS: number[][] = [
+  [1, 0, 0.5],
+  [0, 1, 0.5],
+  [0, 0, 1],
+];
+
+function buildReconstructedMeshGeometry(mesh: VideoReconstructedMesh): THREE.BufferGeometry {
+  const vertexCount = mesh.vertexCount;
+  const positions = new Float32Array(vertexCount * 3);
+  const normals = new Float32Array(vertexCount * 3);
+  const colors = new Float32Array(vertexCount * 3);
+
+  for (let i = 0; i < vertexCount; i++) {
+    const b = i * 3;
+    const [tx, ty, tz] = opencvPointToThreejs(
+      mesh.vertices[b] ?? 0,
+      mesh.vertices[b + 1] ?? 0,
+      mesh.vertices[b + 2] ?? 0,
+    );
+    positions[b] = tx;
+    positions[b + 1] = ty;
+    positions[b + 2] = tz;
+
+    const [nx, ny, nz] = opencvPointToThreejs(
+      mesh.normals[b] ?? 0,
+      mesh.normals[b + 1] ?? 0,
+      mesh.normals[b + 2] ?? 1,
+    );
+    normals[b] = nx;
+    normals[b + 1] = ny;
+    normals[b + 2] = nz;
+
+    colors[b] = (mesh.colors[b] ?? 180) / 255;
+    colors[b + 1] = (mesh.colors[b + 1] ?? 180) / 255;
+    colors[b + 2] = (mesh.colors[b + 2] ?? 180) / 255;
+  }
+
+  const bufferGeom = new THREE.BufferGeometry();
+  bufferGeom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  bufferGeom.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  bufferGeom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  bufferGeom.setIndex(new THREE.BufferAttribute(mesh.faces, 1));
+  bufferGeom.computeBoundingSphere();
+  return bufferGeom;
+}
 
 export function PointCloudViewer({
-  geometry,
+  geometry = null,
+  reconstruction = null,
+  fusion = null,
+  reconstructedMesh = null,
+  activeFrameIndex = 0,
   mode = 'points',
   onModeChange,
 }: PointCloudViewerProps) {
@@ -79,16 +143,31 @@ export function PointCloudViewer({
   const materialRef = useRef<THREE.PointsMaterial | null>(null);
   const activeObjectRef = useRef<THREE.Object3D | null>(null);
   const pivotMarkerRef = useRef<PivotMarkerHandle | null>(null);
+  const trajectoryRef = useRef<CameraTrajectoryHandle | null>(null);
   const scheduleRenderRef = useRef<(() => void) | null>(null);
 
+  const sourceId =
+    geometry?.metadata.id ??
+    reconstructedMesh?.meshId ??
+    fusion?.fusionId ??
+    reconstruction?.metadata.reconstruction_id ??
+    'empty';
   const [densityMode, setDensityMode] = useState<DensityMode>('auto');
+  const [minConfidence, setMinConfidence] = useState<number>(0.05);
+  const [cloudSource, setCloudSource] = useState<CloudSource>('fused');
+  const [meshSource, setMeshSource] = useState<MeshSource>('scene_3d');
+  const [wireframe, setWireframe] = useState<boolean>(false);
   const [pivotGeometryId, setPivotGeometryId] = useState<string | null>(null);
-  const geometryIdRef = useRef(geometry.metadata.id);
-  geometryIdRef.current = geometry.metadata.id;
-  const hasCustomPivot = pivotGeometryId === geometry.metadata.id;
+  const geometryIdRef = useRef(sourceId);
+  geometryIdRef.current = sourceId;
+  const hasCustomPivot = pivotGeometryId === sourceId;
   const [internalMode, setInternalMode] = useState<ViewMode3D>(mode);
-  const viewMode3d = onModeChange ? mode : internalMode;
+  const isReconstruction = reconstruction !== null && geometry === null;
+  const canToggleMeshTab = !isReconstruction || reconstructedMesh !== null;
+  const viewMode3d =
+    isReconstruction && reconstructedMesh === null ? 'points' : onModeChange ? mode : internalMode;
   const setViewMode3d = (next: ViewMode3D) => {
+    if (!canToggleMeshTab && next === 'mesh') return;
     if (onModeChange) {
       onModeChange(next);
     } else {
@@ -98,16 +177,41 @@ export function PointCloudViewer({
   const [pointSize, setPointSize] = useState<number>(2);
   const pointSizeRef = useRef(pointSize);
   pointSizeRef.current = pointSize;
+  const activeFrameRef = useRef(activeFrameIndex);
+  activeFrameRef.current = activeFrameIndex;
 
-  const { inference_width: width, inference_height: height, intrinsics } = geometry.metadata;
+  const activeSceneCloud =
+    fusion && (cloudSource === 'fused' || !reconstruction)
+      ? fusion.pointCloud
+      : (reconstruction?.pointCloud ?? null);
+
+  const width = geometry?.metadata.inference_width ?? 0;
+  const height = geometry?.metadata.inference_height ?? 0;
+  const intrinsics = geometry?.metadata.intrinsics ?? DEFAULT_INTRINSICS;
   const autoStride = useMemo(
-    () => computePointCloudStride(width, height, DEFAULT_POINT_BUDGET),
-    [width, height],
+    () => (geometry ? computePointCloudStride(width, height, DEFAULT_POINT_BUDGET) : 1),
+    [geometry, width, height],
   );
   const stride = densityMode === 'full' ? 1 : autoStride;
 
-  // Keep camera bounds stable across mode/density toggles using a single auto-strided pass.
+  // Keep camera bounds stable across mode/density/confidence toggles using a single initial pass.
   const sceneBounds = useMemo(() => {
+    if (reconstruction && !geometry) {
+      const baseCloud = fusion?.pointCloud ?? reconstruction.pointCloud;
+      const base = buildFilteredReconstructionCloud(baseCloud, 0.05, reconstruction.metadata.poses);
+      return {
+        center: base.center,
+        boundingRadius: base.boundingRadius,
+        autoSample: null,
+      };
+    }
+    if (!geometry) {
+      return {
+        center: [0, 0, -2] as [number, number, number],
+        boundingRadius: 1,
+        autoSample: null,
+      };
+    }
     const sample = buildPointCloudAttributes({
       points: geometry.points,
       colors: geometry.colors,
@@ -121,13 +225,28 @@ export function PointCloudViewer({
       boundingRadius: sample.boundingRadius,
       autoSample: sample,
     };
-  }, [geometry.points, geometry.colors, geometry.mask, width, height, autoStride]);
+  }, [geometry, reconstruction, fusion, width, height, autoStride]);
 
   const cloudData = useMemo(() => {
     if (viewMode3d !== 'points') {
       return null;
     }
-    if (stride === autoStride) {
+    if (reconstruction && !geometry && activeSceneCloud) {
+      const filtered = buildFilteredReconstructionCloud(
+        activeSceneCloud,
+        minConfidence,
+        reconstruction.metadata.poses,
+      );
+      return {
+        positions: filtered.positions,
+        colors: filtered.colors,
+        pointCount: filtered.pointCount,
+      };
+    }
+    if (!geometry) {
+      return null;
+    }
+    if (stride === autoStride && sceneBounds.autoSample) {
       return sceneBounds.autoSample;
     }
     return buildPointCloudAttributes({
@@ -140,18 +259,30 @@ export function PointCloudViewer({
     });
   }, [
     viewMode3d,
+    reconstruction,
+    activeSceneCloud,
+    minConfidence,
+    geometry,
     stride,
     autoStride,
     sceneBounds.autoSample,
-    geometry.points,
-    geometry.colors,
-    geometry.mask,
     width,
     height,
   ]);
 
   const meshData = useMemo(() => {
     if (viewMode3d !== 'mesh') {
+      return null;
+    }
+    if (reconstructedMesh !== null && (meshSource === 'scene_3d' || geometry === null)) {
+      const built = buildReconstructedMeshGeometry(reconstructedMesh);
+      return {
+        geometry: built,
+        triangleCount: reconstructedMesh.faceCount,
+        isLitSceneMesh: true,
+      };
+    }
+    if (!geometry) {
       return null;
     }
     const built = ImageMeshBuilder.build(geometry, {
@@ -161,8 +292,8 @@ export function PointCloudViewer({
     });
     const index = built.getIndex();
     const triangleCount = index ? Math.floor(index.count / 3) : 0;
-    return { geometry: built, triangleCount };
-  }, [viewMode3d, geometry, stride]);
+    return { geometry: built, triangleCount, isLitSceneMesh: false };
+  }, [viewMode3d, geometry, stride, reconstructedMesh, meshSource]);
 
   useEffect(() => {
     const built = meshData?.geometry;
@@ -202,6 +333,12 @@ export function PointCloudViewer({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#121316');
+    const hemiLight = new THREE.HemisphereLight(0xf8fafc, 0x334155, 1.15);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 0.85);
+    keyLight.position.set(1.5, 2.5, 2.0);
+    const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.35);
+    fillLight.position.set(-2.0, -1.0, -1.5);
+    scene.add(hemiLight, keyLight, fillLight);
     sceneRef.current = scene;
 
     const pivotMarker = createPivotMarker();
@@ -355,11 +492,22 @@ export function PointCloudViewer({
     let nextObject: THREE.Object3D;
 
     if (viewMode3d === 'mesh' && meshData) {
-      const meshMaterial = new THREE.MeshBasicMaterial({
-        vertexColors: meshData.geometry.hasAttribute('color'),
-        color: 0xffffff,
-        side: THREE.DoubleSide,
-      });
+      const hasVertexColors = meshData.geometry.hasAttribute('color');
+      const meshMaterial = meshData.isLitSceneMesh
+        ? new THREE.MeshStandardMaterial({
+            vertexColors: hasVertexColors,
+            color: 0xffffff,
+            roughness: 0.72,
+            metalness: 0.04,
+            side: THREE.DoubleSide,
+            wireframe,
+          })
+        : new THREE.MeshBasicMaterial({
+            vertexColors: hasVertexColors,
+            color: 0xffffff,
+            side: THREE.DoubleSide,
+            wireframe,
+          });
       nextObject = new THREE.Mesh(meshData.geometry, meshMaterial);
       activeMaterial = meshMaterial;
       materialRef.current = null;
@@ -397,7 +545,40 @@ export function PointCloudViewer({
         materialRef.current = null;
       }
     };
-  }, [viewMode3d, meshData, cloudData]);
+  }, [viewMode3d, meshData, cloudData, wireframe]);
+
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (
+      !scene ||
+      !reconstruction ||
+      (geometry && !(viewMode3d === 'mesh' && meshData?.isLitSceneMesh))
+    ) {
+      return;
+    }
+    const handle = createCameraTrajectoryGroup(
+      reconstruction.metadata.poses,
+      sceneBounds.boundingRadius,
+      activeFrameRef.current,
+    );
+    scene.add(handle.group);
+    trajectoryRef.current = handle;
+    scheduleRenderRef.current?.();
+    return () => {
+      scene.remove(handle.group);
+      if (trajectoryRef.current === handle) {
+        trajectoryRef.current = null;
+      }
+      handle.dispose();
+    };
+  }, [reconstruction, geometry, viewMode3d, meshData?.isLitSceneMesh, sceneBounds.boundingRadius]);
+
+  useEffect(() => {
+    if (trajectoryRef.current) {
+      trajectoryRef.current.updateActiveFrame(activeFrameIndex);
+      scheduleRenderRef.current?.();
+    }
+  }, [activeFrameIndex]);
 
   useEffect(() => {
     if (materialRef.current && viewMode3d === 'points') {
@@ -407,7 +588,7 @@ export function PointCloudViewer({
   }, [pointSize, viewMode3d]);
 
   return (
-    <div className="pointcloud-viewer">
+    <div className={`pointcloud-viewer ${reconstruction !== null ? 'is-reconstruction' : ''}`}>
       <div
         ref={hostRef}
         className="pointcloud-canvas-host"
@@ -415,34 +596,108 @@ export function PointCloudViewer({
       />
 
       <div className="pointcloud-overlay-bar">
-        <div className="segmented-control" role="group" aria-label="3D representation">
-          <button
-            type="button"
-            className={`view-mode-button ${viewMode3d === 'points' ? 'is-active' : ''}`}
-            onClick={() => setViewMode3d('points')}
-            aria-pressed={viewMode3d === 'points'}
-            title="View inferred 3D points"
-          >
-            Points
-          </button>
-          <button
-            type="button"
-            className={`view-mode-button ${viewMode3d === 'mesh' ? 'is-active' : ''}`}
-            onClick={() => setViewMode3d('mesh')}
-            aria-pressed={viewMode3d === 'mesh'}
-            title="View 2.5D discontinuity-filtered surface mesh"
-          >
-            2.5D Mesh
-          </button>
-        </div>
+        {canToggleMeshTab && (
+          <div className="segmented-control" role="group" aria-label="3D representation">
+            <button
+              type="button"
+              className={`view-mode-button ${viewMode3d === 'points' ? 'is-active' : ''}`}
+              onClick={() => setViewMode3d('points')}
+              aria-pressed={viewMode3d === 'points'}
+              title="View inferred 3D points"
+            >
+              Points
+            </button>
+            <button
+              type="button"
+              className={`view-mode-button ${viewMode3d === 'mesh' ? 'is-active' : ''}`}
+              onClick={() => setViewMode3d('mesh')}
+              aria-pressed={viewMode3d === 'mesh'}
+              title={
+                reconstructedMesh
+                  ? 'View reconstructed 3D surface mesh'
+                  : 'View 2.5D discontinuity-filtered surface mesh'
+              }
+            >
+              {reconstructedMesh && (isReconstruction || meshSource === 'scene_3d')
+                ? '3D Mesh'
+                : '2.5D Mesh'}
+            </button>
+          </div>
+        )}
+
+        {viewMode3d === 'points' && isReconstruction && fusion && (
+          <div className="segmented-control" role="group" aria-label="Point cloud source">
+            <button
+              type="button"
+              className={`view-mode-button ${cloudSource === 'fused' ? 'is-active' : ''}`}
+              onClick={() => setCloudSource('fused')}
+              title="Display dense multi-view fused point cloud"
+            >
+              Fused
+            </button>
+            <button
+              type="button"
+              className={`view-mode-button ${cloudSource === 'vggt' ? 'is-active' : ''}`}
+              onClick={() => setCloudSource('vggt')}
+              title="Display base keyframe point cloud"
+            >
+              Base
+            </button>
+          </div>
+        )}
+
+        {viewMode3d === 'mesh' && reconstructedMesh && geometry && (
+          <div className="segmented-control" role="group" aria-label="Mesh source">
+            <button
+              type="button"
+              className={`view-mode-button ${meshSource === 'scene_3d' ? 'is-active' : ''}`}
+              onClick={() => setMeshSource('scene_3d')}
+            >
+              Scene 3D
+            </button>
+            <button
+              type="button"
+              className={`view-mode-button ${meshSource === 'frame_25d' ? 'is-active' : ''}`}
+              onClick={() => setMeshSource('frame_25d')}
+            >
+              Frame 2.5D
+            </button>
+          </div>
+        )}
 
         <span className="pointcloud-stat mono">
           {viewMode3d === 'mesh'
-            ? `${(meshData?.triangleCount ?? 0).toLocaleString()} tris${stride > 1 ? ` (stride ${stride}x)` : ''}`
-            : `${(cloudData?.pointCount ?? 0).toLocaleString()} pts${stride > 1 ? ` (stride ${stride}x)` : ''}`}
+            ? `${(meshData?.triangleCount ?? 0).toLocaleString()} tris${!meshData?.isLitSceneMesh && stride > 1 ? ` (stride ${stride}x)` : ''}`
+            : `${(cloudData?.pointCount ?? 0).toLocaleString()} pts${!isReconstruction && stride > 1 ? ` (stride ${stride}x)` : ''}`}
         </span>
 
-        {autoStride > 1 && (
+        {viewMode3d === 'mesh' && meshData && (
+          <button
+            type="button"
+            className={`toolbar-button ${wireframe ? 'is-active' : ''}`}
+            onClick={() => setWireframe((prev) => !prev)}
+            aria-pressed={wireframe}
+            title="Toggle triangle wireframe overlay"
+          >
+            <span>Wire</span>
+          </button>
+        )}
+
+        {isReconstruction && (
+          <label className="pointcloud-conf-control" title="Filter 3D points below confidence">
+            <span className="mono">Conf {Math.round(minConfidence * 100)}%</span>
+            <input
+              type="range"
+              min={0}
+              max={0.95}
+              step={0.05}
+              value={minConfidence}
+              onChange={(e) => setMinConfidence(parseFloat(e.target.value))}
+            />
+          </label>
+        )}
+
+        {!isReconstruction && autoStride > 1 && (
           <button
             type="button"
             className="toolbar-button"

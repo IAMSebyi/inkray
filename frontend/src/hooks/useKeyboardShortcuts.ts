@@ -36,19 +36,31 @@ export function useKeyboardShortcuts(): { isSpacePressed: boolean } {
     setBrushConfig,
     setPaintOverlayOptions,
     removePlacement,
+    removeVideoPlacement,
+    setActiveVideoPlacement,
+    clearVideoSurfaceSelection,
+    setVideoPlaying,
     undoPaint,
     redoPaint,
   } = useEditor();
   const [isSpacePressed, setIsSpacePressed] = useState(false);
 
   const hasImage = state.image !== null;
+  const hasVideo = state.video.data !== null && !hasImage;
+  const hasVideoRecon = hasVideo && state.video.reconstruction !== null;
   const isArtworkMode = state.workspaceMode === 'artwork';
   const hasOverlays =
     state.paint.surfaces.length > 0 ||
     state.paint.imageStrokes.length > 0 ||
-    state.paint.artworkPlacements.length > 0;
+    state.paint.artworkPlacements.length > 0 ||
+    state.video.placements.length > 0 ||
+    state.video.selectedSurface !== null;
   const activePlacementId = state.paint.activePlacementId;
+  const activeVideoPlacementId = state.video.activePlacementId;
+  const hasSelectedSurface = state.video.selectedSurface !== null;
   const activeTool = state.activeTool;
+  const isVideoPlayingRef = useRef(state.video.isPlaying);
+  isVideoPlayingRef.current = state.video.isPlaying;
   const brushPixelSizeRef = useRef(state.paint.brushConfig.pixelSize);
   const cleanPreviewRef = useRef(state.paint.cleanPreview);
 
@@ -71,9 +83,29 @@ export function useKeyboardShortcuts(): { isSpacePressed: boolean } {
       if (event.code === 'Space' && !hasPrimaryMod && !event.altKey) {
         event.preventDefault();
         if (!event.repeat) {
-          setIsSpacePressed(true);
+          if (hasVideo && !isArtworkMode) {
+            setVideoPlaying(!isVideoPlayingRef.current);
+          } else {
+            setIsSpacePressed(true);
+          }
         }
         return;
+      }
+
+      if (event.key === 'Escape') {
+        if (activeTool === 'select-surface') {
+          setActiveTool('pointer');
+          clearVideoSurfaceSelection();
+          return;
+        }
+        if (hasVideo && hasSelectedSurface) {
+          clearVideoSurfaceSelection();
+          return;
+        }
+        if (hasVideo && activeVideoPlacementId) {
+          setActiveVideoPlacement(null);
+          return;
+        }
       }
 
       if (hasPrimaryMod && event.key.toLowerCase() === 'o') {
@@ -111,6 +143,10 @@ export function useKeyboardShortcuts(): { isSpacePressed: boolean } {
           setActiveTool('pointer');
           return;
         }
+        if (lower === 's' && hasVideoRecon && !isArtworkMode) {
+          setActiveTool(activeTool === 'select-surface' ? 'pointer' : 'select-surface');
+          return;
+        }
         if (lower === 'h') {
           setActiveTool('hand');
           return;
@@ -145,10 +181,14 @@ export function useKeyboardShortcuts(): { isSpacePressed: boolean } {
           (event.key === 'Delete' || event.key === 'Backspace') &&
           !isArtworkMode &&
           activeTool === 'pointer' &&
-          activePlacementId
+          (activePlacementId || (hasVideo && activeVideoPlacementId))
         ) {
           event.preventDefault();
-          removePlacement(activePlacementId);
+          if (hasVideo && activeVideoPlacementId) {
+            removeVideoPlacement(activeVideoPlacementId);
+          } else if (activePlacementId) {
+            removePlacement(activePlacementId);
+          }
           return;
         }
       }
@@ -214,10 +254,14 @@ export function useKeyboardShortcuts(): { isSpacePressed: boolean } {
     };
   }, [
     hasImage,
+    hasVideo,
+    hasVideoRecon,
     isArtworkMode,
     hasOverlays,
     activeTool,
     activePlacementId,
+    activeVideoPlacementId,
+    hasSelectedSurface,
     openFilePicker,
     fitToScreen,
     zoomToActualSize,
@@ -227,6 +271,10 @@ export function useKeyboardShortcuts(): { isSpacePressed: boolean } {
     setBrushConfig,
     setPaintOverlayOptions,
     removePlacement,
+    removeVideoPlacement,
+    setActiveVideoPlacement,
+    clearVideoSurfaceSelection,
+    setVideoPlaying,
     undoPaint,
     redoPaint,
   ]);

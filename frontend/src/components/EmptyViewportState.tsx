@@ -1,8 +1,8 @@
-import { ImagePlus } from 'lucide-react';
+import { Film, ImagePlus } from 'lucide-react';
 import { useEditor } from '../hooks/useEditor';
 
 export function EmptyViewportState() {
-  const { openFilePicker } = useEditor();
+  const { openFilePicker, openVideoFilePicker } = useEditor();
 
   return (
     <div className="empty-viewport-state">
@@ -10,9 +10,9 @@ export function EmptyViewportState() {
         <div className="empty-state-icon" aria-hidden="true">
           <ImagePlus size={22} strokeWidth={1.6} />
         </div>
-        <h1 className="empty-state-title">Open a photograph to begin</h1>
+        <h1 className="empty-state-title">Open a photograph or video to begin</h1>
         <p className="empty-state-description">
-          Drag and drop a JPEG or PNG image into the viewport, or browse from your computer.
+          Drag and drop an image or MP4 clip into the viewport, or browse from your computer.
         </p>
         <div className="empty-state-actions">
           <button
@@ -23,9 +23,21 @@ export function EmptyViewportState() {
               openFilePicker();
             }}
           >
-            Import Image
+            <ImagePlus size={14} strokeWidth={1.75} />
+            <span>Import Image</span>
           </button>
-          <span className="empty-state-formats">JPEG, PNG</span>
+          <button
+            type="button"
+            className="toolbar-button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              openVideoFilePicker();
+            }}
+          >
+            <Film size={14} strokeWidth={1.75} />
+            <span>Import Video</span>
+          </button>
+          <span className="empty-state-formats">JPEG, PNG, MP4, MOV, WebM</span>
         </div>
       </div>
     </div>

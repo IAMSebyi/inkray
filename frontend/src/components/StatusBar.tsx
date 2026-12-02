@@ -59,14 +59,19 @@ function CursorPositionReadout({
 export function StatusBar() {
   const { state } = useEditor();
   const metadata = state.image?.metadata ?? null;
+  const videoMeta = state.video.data?.metadata ?? null;
   const hasImage = metadata !== null;
+  const isVideoPlayback = !hasImage && videoMeta !== null;
+  const isVideoStillEdit = hasImage && videoMeta !== null && state.video.isEditingStillFrame;
   const isArtworkMode = state.workspaceMode === 'artwork';
   const activeArtwork = PaintDocument.getActiveArtwork(state.paint);
   const activePlacement = PaintDocument.getActivePlacement(state.paint);
   const isPointCloud =
     !isArtworkMode &&
     (state.viewMode === 'pointcloud' || state.viewMode === 'mesh') &&
-    state.geometry.data !== null;
+    (state.geometry.data !== null ||
+      (videoMeta !== null && state.video.reconstruction !== null) ||
+      state.video.mesh !== null);
   const lastAnchor = state.paint.lastAnchorMode;
   const surfaceModeLabel = activePlacement
     ? activePlacement.mapping.type === 'curved'
@@ -87,14 +92,26 @@ export function StatusBar() {
             : '2D';
 
   const hintText = isArtworkMode
-    ? 'Draw on transparent canvas with Brush (B) / Eraser (E) • Return to Photo to place artwork'
-    : !hasImage
-      ? 'JPEG / PNG • Drag & drop an image into the viewport, or open Artwork Canvas'
-      : isPointCloud
-        ? 'Left-Drag: Orbit • Right-Drag: Pan • Wheel: Dolly'
-        : activePlacement && state.activeTool === 'pointer'
-          ? 'Drag artwork to move • Corners: scale • Top knob: rotate • Delete: remove'
-          : 'Wheel: Zoom to cursor • Space + Drag or Middle-Drag: Pan';
+    ? 'Draw on transparent canvas with Brush (B) / Eraser (E) | Return to Photo/Video to place'
+    : isVideoPlayback
+      ? isPointCloud
+        ? 'Left-Drag: Orbit | Double-Click: Set Pivot | Scrub timeline to inspect camera poses'
+        : state.activeTool === 'select-surface'
+          ? 'Hover to preview reconstructed surface | Click to anchor spot | Esc to cancel'
+          : state.video.activePlacementId && state.activeTool === 'pointer'
+            ? 'Drag artwork on surface | Corners: scale | Top knob: rotate | Delete: remove'
+            : state.video.reconstruction
+              ? 'Edit Frame (or B/E): paint/place still-frame art | S: surface pick | Space: Play/Pause'
+              : 'Click video to play or pause | Run reconstruction for 3D video editing'
+      : !hasImage
+        ? 'JPEG / PNG / MP4 | Drag & drop media into the viewport, or open Artwork Canvas'
+        : isPointCloud
+          ? 'Left-Drag: Orbit | Right-Drag: Pan | Wheel: Dolly'
+          : activePlacement && state.activeTool === 'pointer'
+            ? 'Drag artwork to move | Corners: scale | Top knob: rotate | Delete: remove'
+            : isVideoStillEdit
+              ? 'Paused frame still edit | Brush (B), Eraser (E), Lighting & Art | Click Back to Video when done'
+              : 'Wheel: Zoom to cursor | Space + Drag or Middle-Drag: Pan';
 
   return (
     <footer className="status-bar" aria-label="Editor status">
@@ -122,7 +139,9 @@ export function StatusBar() {
             ? formatDimensions(activeArtwork.width, activeArtwork.height)
             : metadata
               ? formatDimensions(metadata.width, metadata.height)
-              : '—'}
+              : videoMeta
+                ? formatDimensions(videoMeta.width, videoMeta.height)
+                : '—'}
         </span>
 
         <span className="status-divider" aria-hidden="true" />
@@ -130,11 +149,17 @@ export function StatusBar() {
         <span className="status-item mono" aria-label="Zoom percentage">
           {isArtworkMode
             ? 'Canvas'
-            : !hasImage
-              ? '—'
-              : isPointCloud
+            : isVideoPlayback
+              ? isPointCloud
                 ? '3D'
-                : formatZoomPercent(state.transform.zoom)}
+                : `F${state.video.activeFrameIndex + 1}/${videoMeta.frame_count}`
+              : !hasImage
+                ? '—'
+                : isPointCloud
+                  ? '3D'
+                  : isVideoStillEdit && state.video.data
+                    ? `F${state.video.activeFrameIndex + 1}/${state.video.data.metadata.frame_count} | ${formatZoomPercent(state.transform.zoom)}`
+                    : formatZoomPercent(state.transform.zoom)}
         </span>
       </div>
     </footer>

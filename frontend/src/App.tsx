@@ -9,12 +9,27 @@ import { useEditor } from './hooks/useEditor';
 import { useImageImport } from './hooks/useImageImport';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { EditorProvider } from './state/EditorContext';
-import { IMAGE_FILE_ACCEPT } from './utils/fileValidation';
+import { IMAGE_FILE_ACCEPT, VIDEO_FILE_ACCEPT } from './utils/fileValidation';
 
 function InkrayEditorShell() {
-  const { state, fileInputRef, artworkFileInputRef, importArtworkFile } = useEditor();
+  const {
+    state,
+    fileInputRef,
+    videoFileInputRef,
+    artworkFileInputRef,
+    importArtworkFile,
+    importVideo,
+  } = useEditor();
   const { isSpacePressed } = useKeyboardShortcuts();
   const { isDragActive, handleFileInputChange, dropZoneProps } = useImageImport();
+
+  const handleVideoFileInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file) {
+      void importVideo(file);
+    }
+  };
 
   const handleArtworkFileInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -34,6 +49,16 @@ function InkrayEditorShell() {
         aria-hidden="true"
         tabIndex={-1}
         onChange={handleFileInputChange}
+      />
+
+      <input
+        ref={videoFileInputRef}
+        type="file"
+        accept={VIDEO_FILE_ACCEPT}
+        className="visually-hidden-input"
+        aria-hidden="true"
+        tabIndex={-1}
+        onChange={handleVideoFileInputChange}
       />
 
       <input

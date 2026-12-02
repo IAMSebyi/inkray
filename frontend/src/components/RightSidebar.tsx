@@ -15,61 +15,20 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { getCheckerboardTileCanvas } from '../editor/canvasRenderer';
+import { useMemo, useRef, useState } from 'react';
 import { useEditor } from '../hooks/useEditor';
-import { ARTWORK_DRAG_MIME, type Artwork, rasterizeArtworkRgba } from '../painting/artwork';
 import { type ArtworkPlacement, normalizeAngleRad } from '../painting/artworkPlacement';
 import { getAppearanceShadingCalibration } from '../painting/intrinsicLighting';
 import { PaintDocument } from '../painting/paintDocument';
 import { APPEARANCE_MODELS, type PaintMode } from '../types/editor';
 import { formatAspectRatio, formatDimensions, formatFileSize } from '../utils/format';
+import { ArtworkLibrarySection } from './ArtworkLibrarySection';
 import { ModelSelect } from './ModelSelect';
 import { SceneGeometrySection } from './SceneGeometrySection';
+import { SceneVideoSection } from './SceneVideoSection';
+import { VideoObjectsSection } from './VideoObjectsSection';
 
 const SCENE_OBJECT_DRAG_MIME = 'application/x-inkray-scene-object-index';
-
-function ArtworkMiniThumb({ artwork }: { artwork: Artwork }) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) {
-      return;
-    }
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      return;
-    }
-    const size = 28;
-    if (canvas.width !== size) canvas.width = size;
-    if (canvas.height !== size) canvas.height = size;
-    ctx.clearRect(0, 0, size, size);
-    const pattern = ctx.createPattern(getCheckerboardTileCanvas(), 'repeat');
-    if (pattern) {
-      ctx.fillStyle = pattern;
-      ctx.fillRect(0, 0, size, size);
-    }
-    const rgba = rasterizeArtworkRgba(artwork);
-    const tmp = document.createElement('canvas');
-    tmp.width = artwork.width;
-    tmp.height = artwork.height;
-    const tmpCtx = tmp.getContext('2d');
-    if (tmpCtx) {
-      tmpCtx.putImageData(
-        new ImageData(new Uint8ClampedArray(rgba), artwork.width, artwork.height),
-        0,
-        0,
-      );
-      const scale = Math.min((size - 2) / artwork.width, (size - 2) / artwork.height);
-      const w = artwork.width * scale;
-      const h = artwork.height * scale;
-      ctx.drawImage(tmp, (size - w) * 0.5, (size - h) * 0.5, w, h);
-    }
-  }, [artwork]);
-
-  return <canvas ref={canvasRef} className="artwork-thumb-canvas" />;
-}
 
 const PAINT_MODE_OPTIONS: Array<{ mode: PaintMode; label: string; title: string }> = [
   { mode: 'flat', label: 'Flat', title: 'Classic paint without lighting modulation' },
@@ -89,10 +48,7 @@ export function RightSidebar() {
   const {
     state,
     openFilePicker,
-    openArtworkFilePicker,
     openArtworkEditor,
-    createBlankArtwork,
-    removeArtwork,
     placeArtworkAtImagePoint,
     updatePlacement,
     setActivePlacement,
@@ -135,7 +91,6 @@ export function RightSidebar() {
 
   const isArtworkMode = state.workspaceMode === 'artwork';
   const activeArtwork = PaintDocument.getActiveArtwork(state.paint);
-  const artworks = state.paint.artworks;
   const placements = state.paint.artworkPlacements;
   const activePlacement = PaintDocument.getActivePlacement(state.paint);
   const brushObjects = state.paint.brushObjects;
@@ -187,8 +142,19 @@ export function RightSidebar() {
     return appearance ? getAppearanceShadingCalibration(appearance) : null;
   }, [appearance]);
 
+  if (state.video.data && !state.image) {
+    return (
+      <aside className="right-sidebar" aria-label="Inspector">
+        <SceneVideoSection />
+        <ArtworkLibrarySection />
+        <VideoObjectsSection />
+      </aside>
+    );
+  }
+
   return (
     <aside className="right-sidebar" aria-label="Inspector">
+      {state.video.data && state.video.isEditingStillFrame && <SceneVideoSection />}
       <section className="inspector-section">
         <div className="inspector-header">
           <h2 className="inspector-title">Image</h2>
@@ -385,104 +351,7 @@ export function RightSidebar() {
         )}
       </section>
 
-      <section className="inspector-section">
-        <div className="inspector-header">
-          <h2 className="inspector-title">
-            <ImagePlus size={13} strokeWidth={1.75} />
-            <span>Artwork</span>
-          </h2>
-          <span className="inspector-badge mono">{artworks.length}</span>
-        </div>
-
-        <div className="inspector-content">
-          <div className="inspector-action-row">
-            <button
-              type="button"
-              className="sidebar-action-button"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                createBlankArtwork();
-              }}
-              title="Open a blank transparent 2D canvas to draw artwork"
-            >
-              <Plus size={13} strokeWidth={1.75} />
-              <span>New Canvas</span>
-            </button>
-            <button
-              type="button"
-              className="sidebar-action-button"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                openArtworkFilePicker();
-              }}
-              title="Import PNG or JPEG artwork preserving alpha"
-            >
-              <FolderOpen size={13} strokeWidth={1.75} />
-              <span>Import Art</span>
-            </button>
-          </div>
-
-          {artworks.length === 0 ? (
-            <p className="inspector-empty-note">
-              Create a transparent 2D drawing or import a PNG/JPEG to drag onto the photograph.
-            </p>
-          ) : (
-            <div className="artwork-asset-list">
-              {artworks.map((art) => (
-                <div
-                  key={art.id}
-                  draggable
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData(ARTWORK_DRAG_MIME, art.id);
-                    e.dataTransfer.effectAllowed = 'copy';
-                  }}
-                  className={`artwork-asset-item ${art.id === activeArtwork?.id ? 'is-selected' : ''}`}
-                  title="Drag onto photograph to place automatically"
-                >
-                  <ArtworkMiniThumb artwork={art} />
-                  <div className="artwork-asset-meta">
-                    <span className="artwork-asset-name">{art.name}</span>
-                    <span className="mono artwork-asset-dims">
-                      {art.width}x{art.height} •{' '}
-                      {art.kind === 'drawn' ? `${art.strokes.length} str` : 'PNG/JPG'}
-                    </span>
-                  </div>
-                  <div className="artwork-asset-actions">
-                    <button
-                      type="button"
-                      className="surface-icon-button"
-                      onClick={() => openArtworkEditor(art.id)}
-                      title={art.kind === 'drawn' ? 'Edit artwork canvas' : 'Inspect artwork'}
-                      aria-label={`Open ${art.name}`}
-                    >
-                      <Pencil size={12} strokeWidth={1.75} />
-                    </button>
-                    <button
-                      type="button"
-                      className="surface-icon-button"
-                      disabled={!metadata}
-                      onClick={() => placeArtworkAtImagePoint(art.id)}
-                      title={metadata ? 'Place artwork on photo center' : 'Import a photo first'}
-                      aria-label={`Place ${art.name} on photo`}
-                    >
-                      <Plus size={12} strokeWidth={1.75} />
-                    </button>
-                    <button
-                      type="button"
-                      className="surface-icon-button surface-delete-button"
-                      onClick={() => removeArtwork(art.id)}
-                      title="Delete artwork"
-                      aria-label={`Delete ${art.name}`}
-                    >
-                      <Trash2 size={12} strokeWidth={1.75} />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
+      <ArtworkLibrarySection />
 
       {!isArtworkMode && (
         <section className="inspector-section">
@@ -906,179 +775,187 @@ export function RightSidebar() {
         </section>
       )}
 
-      <SceneGeometrySection />
+      {state.video.data && !state.image ? (
+        <SceneVideoSection />
+      ) : (
+        <>
+          <SceneGeometrySection />
 
-      <section className="inspector-section">
-        <div className="inspector-header">
-          <h2 className="inspector-title">
-            <SunMedium size={13} strokeWidth={1.75} />
-            <span>Intrinsic Lighting</span>
-          </h2>
-          <span className={appearanceBadgeClass}>{appearanceBadge}</span>
-        </div>
-
-        {!metadata ? (
-          <p className="inspector-empty-note">
-            Import an image first to estimate intrinsic albedo, diffuse shading, and residual layers
-            for lighting-aware compositing.
-          </p>
-        ) : (
-          <div className="inspector-content">
-            <ModelSelect
-              label="Appearance Model"
-              models={APPEARANCE_MODELS}
-              value={appearanceModel}
-              unavailable={modelAvailability?.unavailable}
-              disabled={appearanceStatus === 'loading'}
-              onChange={setAppearanceModel}
-            />
-            {state.appearance.error && (
-              <p className="inspector-error-note" role="alert">
-                {state.appearance.error}
-              </p>
-            )}
-
-            {appearanceStatus === 'loading' && (
-              <p className="inspector-empty-note" role="status">
-                Running {APPEARANCE_MODELS[appearanceModel]} on the backend.
-              </p>
-            )}
-
-            {appearance && (
-              <dl className="metadata-grid">
-                <dt>Model</dt>
-                <dd className="mono" title={appearance.metadata.model_id}>
-                  {appearance.metadata.model_id}
-                </dd>
-
-                <dt>Source</dt>
-                <dd className="mono">{appearance.metadata.cached ? 'Disk cache' : 'Inferred'}</dd>
-
-                <dt>Resolution</dt>
-                <dd className="mono">
-                  {formatDimensions(
-                    appearance.metadata.appearance_width,
-                    appearance.metadata.appearance_height,
-                  )}
-                </dd>
-
-                <dt>Space</dt>
-                <dd className="mono">{appearance.metadata.prediction_space}</dd>
-
-                <dt>{appearance.derivedShading ? 'Shading' : 'Shading Scale'}</dt>
-                <dd className="mono">
-                  {appearance.derivedShading
-                    ? 'Derived from albedo'
-                    : sceneCalibration
-                      ? sceneCalibration.isReliable
-                        ? `${sceneCalibration.scale.toFixed(2)}x`
-                        : 'Fallback (Flat)'
-                      : '—'}
-                </dd>
-              </dl>
-            )}
-
-            <div className="inspector-controls-stack">
-              <div className="inspector-control-row">
-                <span>Paint Compositing</span>
-                <div
-                  className="segmented-control sidebar-mode-control"
-                  role="group"
-                  aria-label="Paint compositing mode"
-                >
-                  {PAINT_MODE_OPTIONS.map((option) => (
-                    <button
-                      key={option.mode}
-                      type="button"
-                      className={`sidebar-mode-button ${
-                        compositingMode === option.mode ? 'is-active' : ''
-                      }`}
-                      aria-pressed={compositingMode === option.mode}
-                      onClick={(e) => {
-                        e.currentTarget.blur();
-                        setPaintMode(option.mode);
-                      }}
-                      title={option.title}
-                      disabled={
-                        option.mode !== 'flat' && appearance !== null && !appearance.shading
-                      }
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
-                {!appearance && appearanceStatus !== 'loading' && (
-                  <p className="inspector-empty-note">
-                    Generate appearance to use Shading and Texture.
-                  </p>
-                )}
-              </div>
-
-              {compositingMode === 'texture' && (
-                <label className="inspector-control-row">
-                  <span className="inspector-control-header">
-                    <span>Texture Detail</span>
-                    <span className="mono">
-                      {Math.round(state.paint.texturePreservation * 100)}%
-                    </span>
-                  </span>
-                  <input
-                    type="range"
-                    className="inspector-range"
-                    min={0.0}
-                    max={1.0}
-                    step={0.05}
-                    value={state.paint.texturePreservation}
-                    onChange={(e) => setTexturePreservation(parseFloat(e.target.value))}
-                  />
-                </label>
-              )}
-
-              {sceneCalibration &&
-                !sceneCalibration.isReliable &&
-                state.paint.paintMode !== 'flat' && (
-                  <p className="inspector-empty-note">
-                    Scene has low diffuse signal; compositing automatically falls back to Flat
-                    Paint.
-                  </p>
-                )}
+          <section className="inspector-section">
+            <div className="inspector-header">
+              <h2 className="inspector-title">
+                <SunMedium size={13} strokeWidth={1.75} />
+                <span>Intrinsic Lighting</span>
+              </h2>
+              <span className={appearanceBadgeClass}>{appearanceBadge}</span>
             </div>
 
-            {appearanceStatus === 'loading' ? (
-              <button
-                type="button"
-                className="sidebar-action-button toolbar-button-busy"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  cancelAppearance();
-                }}
-              >
-                <X size={13} strokeWidth={1.75} />
-                <span>Stop Waiting</span>
-              </button>
+            {!metadata ? (
+              <p className="inspector-empty-note">
+                Import an image first to estimate intrinsic albedo, diffuse shading, and residual
+                layers for lighting-aware compositing.
+              </p>
             ) : (
-              <button
-                type="button"
-                className="sidebar-action-button"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  void generateAppearance();
-                }}
-                disabled={state.isLoading}
-              >
-                <SunMedium size={13} strokeWidth={1.75} />
-                <span>
-                  {appearanceStatus === 'error'
-                    ? 'Retry Appearance'
-                    : appearance
-                      ? 'Regenerate Appearance'
-                      : 'Generate Appearance'}
-                </span>
-              </button>
+              <div className="inspector-content">
+                <ModelSelect
+                  label="Appearance Model"
+                  models={APPEARANCE_MODELS}
+                  value={appearanceModel}
+                  unavailable={modelAvailability?.unavailable}
+                  disabled={appearanceStatus === 'loading'}
+                  onChange={setAppearanceModel}
+                />
+                {state.appearance.error && (
+                  <p className="inspector-error-note" role="alert">
+                    {state.appearance.error}
+                  </p>
+                )}
+
+                {appearanceStatus === 'loading' && (
+                  <p className="inspector-empty-note" role="status">
+                    Running {APPEARANCE_MODELS[appearanceModel]} on the backend.
+                  </p>
+                )}
+
+                {appearance && (
+                  <dl className="metadata-grid">
+                    <dt>Model</dt>
+                    <dd className="mono" title={appearance.metadata.model_id}>
+                      {appearance.metadata.model_id}
+                    </dd>
+
+                    <dt>Source</dt>
+                    <dd className="mono">
+                      {appearance.metadata.cached ? 'Disk cache' : 'Inferred'}
+                    </dd>
+
+                    <dt>Resolution</dt>
+                    <dd className="mono">
+                      {formatDimensions(
+                        appearance.metadata.appearance_width,
+                        appearance.metadata.appearance_height,
+                      )}
+                    </dd>
+
+                    <dt>Space</dt>
+                    <dd className="mono">{appearance.metadata.prediction_space}</dd>
+
+                    <dt>{appearance.derivedShading ? 'Shading' : 'Shading Scale'}</dt>
+                    <dd className="mono">
+                      {appearance.derivedShading
+                        ? 'Derived from albedo'
+                        : sceneCalibration
+                          ? sceneCalibration.isReliable
+                            ? `${sceneCalibration.scale.toFixed(2)}x`
+                            : 'Fallback (Flat)'
+                          : '—'}
+                    </dd>
+                  </dl>
+                )}
+
+                <div className="inspector-controls-stack">
+                  <div className="inspector-control-row">
+                    <span>Paint Compositing</span>
+                    <div
+                      className="segmented-control sidebar-mode-control"
+                      role="group"
+                      aria-label="Paint compositing mode"
+                    >
+                      {PAINT_MODE_OPTIONS.map((option) => (
+                        <button
+                          key={option.mode}
+                          type="button"
+                          className={`sidebar-mode-button ${
+                            compositingMode === option.mode ? 'is-active' : ''
+                          }`}
+                          aria-pressed={compositingMode === option.mode}
+                          onClick={(e) => {
+                            e.currentTarget.blur();
+                            setPaintMode(option.mode);
+                          }}
+                          title={option.title}
+                          disabled={
+                            option.mode !== 'flat' && appearance !== null && !appearance.shading
+                          }
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                    {!appearance && appearanceStatus !== 'loading' && (
+                      <p className="inspector-empty-note">
+                        Generate appearance to use Shading and Texture.
+                      </p>
+                    )}
+                  </div>
+
+                  {compositingMode === 'texture' && (
+                    <label className="inspector-control-row">
+                      <span className="inspector-control-header">
+                        <span>Texture Detail</span>
+                        <span className="mono">
+                          {Math.round(state.paint.texturePreservation * 100)}%
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        className="inspector-range"
+                        min={0.0}
+                        max={1.0}
+                        step={0.05}
+                        value={state.paint.texturePreservation}
+                        onChange={(e) => setTexturePreservation(parseFloat(e.target.value))}
+                      />
+                    </label>
+                  )}
+
+                  {sceneCalibration &&
+                    !sceneCalibration.isReliable &&
+                    state.paint.paintMode !== 'flat' && (
+                      <p className="inspector-empty-note">
+                        Scene has low diffuse signal; compositing automatically falls back to Flat
+                        Paint.
+                      </p>
+                    )}
+                </div>
+
+                {appearanceStatus === 'loading' ? (
+                  <button
+                    type="button"
+                    className="sidebar-action-button toolbar-button-busy"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      cancelAppearance();
+                    }}
+                  >
+                    <X size={13} strokeWidth={1.75} />
+                    <span>Stop Waiting</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="sidebar-action-button"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      void generateAppearance();
+                    }}
+                    disabled={state.isLoading}
+                  >
+                    <SunMedium size={13} strokeWidth={1.75} />
+                    <span>
+                      {appearanceStatus === 'error'
+                        ? 'Retry Appearance'
+                        : appearance
+                          ? 'Regenerate Appearance'
+                          : 'Generate Appearance'}
+                    </span>
+                  </button>
+                )}
+              </div>
             )}
-          </div>
-        )}
-      </section>
+          </section>
+        </>
+      )}
     </aside>
   );
 }

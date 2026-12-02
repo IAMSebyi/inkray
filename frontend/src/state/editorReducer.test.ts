@@ -3,10 +3,12 @@ import {
   buildSyntheticSurfaceSelection,
   createSyntheticPlanarScene,
 } from '../geometry/testFixtures';
+import { PlaneFrame } from '../geometry/planeFrame';
 import { ArtworkModel } from '../painting/artwork';
 import { createAutomaticArtworkPlacement } from '../painting/artworkPlacement';
 import type { BrushStroke } from '../painting/brushEngine';
 import type { AppearanceData, GeometryData, LoadedImage } from '../types/editor';
+import type { LoadedVideo, VideoReconstructionData } from '../types/video';
 import { editorReducer, initialEditorState } from './editorReducer';
 
 function createStubImage(id: string, width: number, height: number): LoadedImage {
@@ -346,7 +348,7 @@ describe('editorReducer', () => {
     expect(state.isExporting).toBe(false);
     expect(state.error).toBe('Export failed');
 
-    // Replacing image clears paint document and resets tool cleanly.
+    // Replacing image clears paint document and resets tool to pointer.
     const img2 = createStubImage('wall-2', 24, 24);
     state = editorReducer(state, { type: 'IMPORT_SUCCESS', image: img2 });
     expect(state.paint.surfaces.length).toBe(0);
@@ -391,7 +393,7 @@ describe('editorReducer', () => {
     state = editorReducer(state, { type: 'SET_VIEW_MODE', mode: 'rgb' });
     expect(state.viewMode).toBe('rgb');
 
-    // Clean preview toggle hides overlays cleanly without erasing checkbox preferences.
+    // Clean preview toggle hides overlays without erasing checkbox preferences.
     state = editorReducer(state, {
       type: 'PAINT_SET_OVERLAY_OPTIONS',
       patch: { showSupportOverlay: true, cleanPreview: true },
@@ -521,7 +523,7 @@ describe('editorReducer', () => {
       state.paint.artworks[0]?.kind === 'drawn' && state.paint.artworks[0].strokes.length,
     ).toBe(1);
 
-    // Import photoA and place artwork onto photoA cleanly.
+    // Import photoA and place artwork onto photoA.
     state = editorReducer(state, { type: 'IMPORT_SUCCESS', image: photoA });
     expect(state.workspaceMode).toBe('photo');
     expect(state.paint.artworks.length).toBe(1);
@@ -538,7 +540,7 @@ describe('editorReducer', () => {
     expect(state.paint.artworkPlacements.length).toBe(1);
     expect(state.paint.activePlacementId).toBe(placement.id);
 
-    // Replacing photoA with photoB resets photoA placements cleanly while preserving the artwork asset!
+    // Replacing photoA with photoB resets photoA placements while preserving the artwork asset.
     state = editorReducer(state, { type: 'IMPORT_SUCCESS', image: photoB });
     expect(state.paint.artworkPlacements.length).toBe(0);
     expect(state.paint.artworks.length).toBe(1);
@@ -572,7 +574,7 @@ describe('editorReducer', () => {
       { kind: 'artwork', id: placement.id },
     ]);
 
-    // Drag/reorder brush object behind artwork, toggle visibility, select, remove, and undo cleanly.
+    // Reordering a brush object behind artwork, toggling visibility, selecting, removing, and undoing.
     state = editorReducer(state, { type: 'PAINT_REORDER_SCENE_OBJECT', fromIndex: 0, toIndex: 1 });
     expect(state.paint.sceneOrder).toEqual([
       { kind: 'artwork', id: placement.id },
@@ -650,4 +652,517 @@ it('keeps the geometry used by existing surface edits when reconstruction settin
   state = editorReducer(state, { type: 'ACTIVATE_GEOMETRY', id: 'different' });
   expect(state.geometry.data).toBe(geometry);
   expect(state.geometry.error).toContain('Existing surface edits');
+});
+
+describe('video and reconstruction state transitions', () => {
+  function createStubVideo(id: string): LoadedVideo {
+    return {
+      id,
+      sourceFile: {} as File,
+      streamUrl: `/api/videos/${id}/stream`,
+      metadata: {
+        video_id: id,
+        filename: `${id}.mp4`,
+        mime_type: 'video/mp4',
+        container_format: 'mov',
+        codec_name: 'h264',
+        width: 640,
+        height: 360,
+        processing_width: 640,
+        processing_height: 360,
+        rotation_deg: 0,
+        duration_sec: 2.0,
+        nominal_fps: 30,
+        is_vfr: false,
+        frame_count: 10,
+        file_size_bytes: 102400,
+        frames: Array.from({ length: 10 }, (_, idx) => ({
+          index: idx,
+          timestamp_sec: idx * 0.2,
+          pts: idx,
+          duration_sec: 0.2,
+          is_keyframe: idx % 5 === 0,
+        })),
+      },
+    };
+  }
+
+  function createStubReconstruction(videoId: string): VideoReconstructionData {
+    const id4 = [
+      [1, 0, 0, 0],
+      [0, 1, 0, 0],
+      [0, 0, 1, 0],
+      [0, 0, 0, 1],
+    ];
+    const k = [
+      [1, 0, 0.5],
+      [0, 1, 0.5],
+      [0, 0, 1],
+    ];
+    return {
+      metadata: {
+        reconstruction_id: 'recon_1',
+        video_id: videoId,
+        backend: 'vggt',
+        model_id: 'facebook/VGGT-1B',
+        created_at_iso: '2026-11-20T00:00:00Z',
+        camera_convention: 'opencv',
+        depth_convention: 'camera_z',
+        scale_unit: 'arbitrary',
+        point_count: 2,
+        map_width: 32,
+        map_height: 24,
+        keyframe_indices: [0, 5],
+        poses: [
+          {
+            frame_index: 0,
+            timestamp_sec: 0,
+            is_keyframe: true,
+            provenance: 'measured',
+            camera_to_world: id4,
+            world_to_camera: id4,
+            intrinsics: k,
+            confidence: 0.9,
+            tracked_inliers: 0,
+            median_reprojection_error_px: null,
+          },
+        ],
+      },
+      pointCloud: {
+        points: new Float32Array([0, 0, 2, 1, 0, 2]),
+        colors: new Uint8Array([255, 255, 255, 255, 255, 255]),
+        confidence: new Float32Array([0.9, 0.9]),
+        pointCount: 2,
+      },
+    };
+  }
+
+  it('imports video cleanly, clears prior image state, and clamps frame index', () => {
+    const image = createStubImage('img_1', 100, 100);
+    const video = createStubVideo('vid_1');
+    let state = editorReducer(initialEditorState, { type: 'IMPORT_SUCCESS', image });
+    state = editorReducer(state, { type: 'VIDEO_IMPORT_SUCCESS', video });
+
+    expect(state.image).toBeNull();
+    expect(state.video.data?.id).toBe('vid_1');
+    expect(state.video.activeFrameIndex).toBe(0);
+
+    state = editorReducer(state, { type: 'VIDEO_SET_FRAME_INDEX', frameIndex: 99 });
+    expect(state.video.activeFrameIndex).toBe(9);
+    state = editorReducer(state, { type: 'VIDEO_SET_FRAME_INDEX', frameIndex: -5 });
+    expect(state.video.activeFrameIndex).toBe(0);
+  });
+
+  it('gates 3D and depth modes until reconstruction completes and ignores stale results', () => {
+    const video = createStubVideo('vid_1');
+    let state = editorReducer(initialEditorState, { type: 'VIDEO_IMPORT_SUCCESS', video });
+    state = editorReducer(state, { type: 'SET_VIEW_MODE', mode: 'pointcloud' });
+    expect(state.viewMode).toBe('rgb');
+
+    // Stale reconstruction for another video must be ignored
+    const staleRecon = createStubReconstruction('vid_other');
+    state = editorReducer(state, {
+      type: 'VIDEO_RECON_SUCCESS',
+      videoId: 'vid_other',
+      data: staleRecon,
+    });
+    expect(state.video.reconstruction).toBeNull();
+
+    const recon = createStubReconstruction('vid_1');
+    state = editorReducer(state, { type: 'VIDEO_RECON_SUCCESS', videoId: 'vid_1', data: recon });
+    expect(state.video.reconstruction).toBe(recon);
+
+    state = editorReducer(state, { type: 'SET_VIEW_MODE', mode: 'pointcloud' });
+    expect(state.viewMode).toBe('pointcloud');
+    state = editorReducer(state, { type: 'SET_VIEW_MODE', mode: 'depth' });
+    expect(state.viewMode).toBe('depth');
+  });
+
+  it('manages video surface selection, anchored placements, undo/redo, and source switching', () => {
+    const video = createStubVideo('vid_1');
+    const recon = createStubReconstruction('vid_1');
+    const art = ArtworkModel.createBlank({ name: 'Sticker', width: 128, height: 128 });
+
+    let state = editorReducer(initialEditorState, { type: 'VIDEO_IMPORT_SUCCESS', video });
+    state = editorReducer(state, { type: 'ARTWORK_ADD', artwork: art, openCanvas: false });
+
+    // Surface selection gated until reconstruction is ready
+    state = editorReducer(state, { type: 'SET_ACTIVE_TOOL', tool: 'select-surface' });
+    expect(state.activeTool).toBe('pointer');
+
+    state = editorReducer(state, { type: 'VIDEO_RECON_SUCCESS', videoId: 'vid_1', data: recon });
+    state = editorReducer(state, { type: 'VIDEO_SET_PLAYING', playing: true });
+    state = editorReducer(state, { type: 'SET_ACTIVE_TOOL', tool: 'select-surface' });
+    expect(state.activeTool).toBe('select-surface');
+    expect(state.video.isPlaying).toBe(false);
+
+    const anchor = {
+      reconstructionId: 'recon_1',
+      referenceFrameIndex: 0,
+      referenceTimestampSec: 0,
+      sourceImagePoint: { x: 320, y: 180 },
+      worldPosition: [0, 0, 2] as [number, number, number],
+      worldNormal: [0, 0, -1] as [number, number, number],
+      frame: new PlaneFrame([0, 0, 2], [0, 0, -1], [1, 0, 0], [0, 1, 0]),
+      kind: 'planar' as const,
+      curvedPatch: null,
+      rmsError: 0.002,
+      confidence: 0.9,
+      localOffsetU: 0,
+      localOffsetV: 0,
+      baseWidthWorld: 0.5,
+      baseHeightWorld: 0.5,
+      occlusionEnabled: true,
+    };
+    state = editorReducer(state, { type: 'VIDEO_SELECT_SURFACE_SUCCESS', anchor });
+    expect(state.video.selectedSurface?.reconstructionId).toBe('recon_1');
+
+    const placement = {
+      id: 'vp_1',
+      label: 'Sticker #1',
+      artworkId: art.id,
+      visible: true,
+      scale: 1,
+      rotationRad: 0,
+      opacity: 1,
+      anchor,
+    };
+    state = editorReducer(state, { type: 'VIDEO_PLACEMENT_ADD', placement });
+    expect(state.video.placements).toHaveLength(1);
+    expect(state.video.activePlacementId).toBe('vp_1');
+    expect(state.video.selectedSurface).toBeNull();
+    expect(state.activeTool).toBe('pointer');
+
+    const placement2 = {
+      ...placement,
+      id: 'vp_2',
+      label: 'Sticker #2',
+    };
+    state = editorReducer(state, { type: 'VIDEO_PLACEMENT_ADD', placement: placement2 });
+    expect(state.video.placements.map((p) => p.id)).toEqual(['vp_2', 'vp_1']);
+
+    // Reorder stacking priority and verify undo/redo restores order
+    state = editorReducer(state, { type: 'VIDEO_PLACEMENT_REORDER', fromIndex: 0, toIndex: 1 });
+    expect(state.video.placements.map((p) => p.id)).toEqual(['vp_1', 'vp_2']);
+    state = editorReducer(state, { type: 'VIDEO_PLACEMENT_UNDO' });
+    expect(state.video.placements.map((p) => p.id)).toEqual(['vp_2', 'vp_1']);
+
+    const updated = { ...placement, scale: 1.8 };
+    state = editorReducer(state, {
+      type: 'VIDEO_PLACEMENT_UPDATE',
+      placement: updated,
+      recordHistory: true,
+    });
+    expect(state.video.placements[1]?.scale).toBe(1.8);
+
+    state = editorReducer(state, { type: 'VIDEO_PLACEMENT_UNDO' });
+    expect(state.video.placements[1]?.scale).toBe(1);
+    state = editorReducer(state, { type: 'VIDEO_PLACEMENT_REDO' });
+    expect(state.video.placements[1]?.scale).toBe(1.8);
+
+    // Resizing artwork updates video placement baseHeightWorld proportionally
+    const resizedArt = ArtworkModel.resizeDrawn(art, 256, 512);
+    state = editorReducer(state, { type: 'ARTWORK_UPDATE', artwork: resizedArt });
+    expect(state.video.placements[1]?.anchor.baseHeightWorld).toBeCloseTo(1.0, 5);
+
+    // Removing artwork cascades to video placements
+    state = editorReducer(state, { type: 'ARTWORK_REMOVE', artworkId: art.id });
+    expect(state.video.placements).toHaveLength(0);
+
+    // Switching back to image resets video state without breaking artwork library
+    const img = createStubImage('img_after', 100, 100);
+    state = editorReducer(state, { type: 'IMPORT_SUCCESS', image: img });
+    expect(state.video.data).toBeNull();
+    expect(state.video.placements).toHaveLength(0);
+    expect(state.image?.id).toBe('img_after');
+  });
+
+  it('manages SLERP pose mode, depth fusion parameters, 3D mesh state, and paused still-frame edit round-trips', () => {
+    const video = createStubVideo('vid_still');
+    const recon = {
+      ...createStubReconstruction('vid_still'),
+      metadata: {
+        ...createStubReconstruction('vid_still').metadata,
+        pose_mode: 'slerp' as const,
+      },
+    };
+    const frame0Img = createStubImage('vid_still_f0', 640, 360);
+    const frame2Img = createStubImage('vid_still_f2', 640, 360);
+    const frame0Geom = createStubGeometry('vid_still_f0');
+    const frame2Geom = createStubGeometry('vid_still_f2');
+    const art = ArtworkModel.createBlank({ name: 'Logo', width: 64, height: 64 });
+
+    let state = editorReducer(initialEditorState, { type: 'VIDEO_IMPORT_SUCCESS', video });
+    state = editorReducer(state, { type: 'ARTWORK_ADD', artwork: art, openCanvas: false });
+    state = editorReducer(state, { type: 'VIDEO_SET_POSE_MODE', poseMode: 'slerp' });
+    expect(state.video.poseMode).toBe('slerp');
+
+    state = editorReducer(state, {
+      type: 'VIDEO_RECON_SUCCESS',
+      videoId: 'vid_still',
+      data: recon,
+    });
+    expect(state.video.poseMode).toBe('slerp');
+
+    // Multi-view depth fusion parameters & completion
+    state = editorReducer(state, {
+      type: 'VIDEO_SET_FUSION_PARAMS',
+      patch: { sourceViews: 6, minValidViews: 2, maxReprojErrorPx: 1.5, max3dDistPct: 4.5 },
+    });
+    expect(state.video.fusionParams.sourceViews).toBe(6);
+    expect(state.video.fusionParams.max3dDistPct).toBe(4.5);
+
+    state = editorReducer(state, { type: 'VIDEO_FUSION_START', reconstructionId: 'recon_1' });
+    expect(state.video.fusionStatus).toBe('loading');
+    state = editorReducer(state, {
+      type: 'VIDEO_FUSION_SUCCESS',
+      reconstructionId: 'recon_1',
+      fusion: {
+        fusionId: 'fusion_1',
+        reconstructionId: 'recon_1',
+        meanCameraDistance: 0.25,
+        max3dDistance: 0.0125,
+        pointCount: 512,
+        frameIndices: [0, 1, 2],
+        pointCloud: {
+          points: new Float32Array(512 * 3),
+          colors: new Uint8Array(512 * 3),
+          normals: new Float32Array(512 * 3),
+          confidence: new Float32Array(512).fill(0.9),
+          pointCount: 512,
+        },
+      },
+    });
+    expect(state.video.fusionStatus).toBe('ready');
+    expect(state.video.fusion?.pointCount).toBe(512);
+
+    // Build 3D mesh and switch into Mesh view mode
+    state = editorReducer(state, {
+      type: 'VIDEO_SET_MESH_PARAMS',
+      patch: { method: 'poisson', poissonDepth: 6 },
+    });
+    state = editorReducer(state, { type: 'VIDEO_MESH_START', reconstructionId: 'recon_1' });
+    state = editorReducer(state, {
+      type: 'VIDEO_MESH_SUCCESS',
+      reconstructionId: 'recon_1',
+      mesh: {
+        meshId: 'mesh_1',
+        reconstructionId: 'recon_1',
+        fusionId: 'fusion_1',
+        method: 'poisson',
+        engineUsed: 'native',
+        vertexCount: 4,
+        faceCount: 2,
+        vertices: new Float32Array(12),
+        faces: new Uint32Array([0, 1, 2, 0, 2, 3]),
+        normals: new Float32Array(12),
+        colors: new Uint8Array(12),
+      },
+    });
+    state = editorReducer(state, { type: 'SET_VIEW_MODE', mode: 'mesh' });
+    expect(state.viewMode).toBe('mesh');
+
+    // Enter paused still-frame editing at frame 0 and draw an identical still-image brush stroke
+    state = editorReducer(state, {
+      type: 'VIDEO_ENTER_STILL_FRAME',
+      frameIndex: 0,
+      image: frame0Img,
+      geometry: frame0Geom,
+      activateTool: 'brush',
+    });
+    expect(state.video.isEditingStillFrame).toBe(true);
+    expect(state.image?.id).toBe('vid_still_f0');
+    expect(state.activeTool).toBe('brush');
+    expect(state.viewMode).toBe('rgb');
+
+    const surface = buildSyntheticSurfaceSelection(
+      createSyntheticPlanarScene({
+        width: 32,
+        height: 24,
+        planeOrigin: [0, 0, 2],
+        planeNormal: [0, 0, -1],
+      }),
+      16,
+      12,
+    );
+    const stroke: BrushStroke = {
+      id: 'still_stroke_1',
+      surfaceId: 'surf_1',
+      brush: { diameter: 0.2, color: '#38bdf8', opacity: 1, hardness: 1 },
+      points: [{ u: 0, v: 0 }],
+    };
+    state = editorReducer(state, {
+      type: 'PAINT_COMMIT_AUTO_STROKE',
+      anchorMode: 'planar',
+      newPlanarSurface: {
+        id: 'surf_1',
+        label: 'Surface 1',
+        colorIndex: 0,
+        frame: surface.frame,
+        baseFootprint: surface.suggestedFootprint,
+        extentScale: 1,
+        supportMask: surface.supportMask,
+        inlierCount: surface.inlierCount,
+        rmsError: surface.rmsError,
+        referenceBrushDiameter: surface.referenceBrushDiameter,
+      },
+      planarStroke: stroke,
+    });
+    expect(state.paint.strokes).toHaveLength(1);
+
+    // Switch to frame 2 -> frame 0 edits snapshot and frame 2 opens blank
+    state = editorReducer(state, {
+      type: 'VIDEO_ENTER_STILL_FRAME',
+      frameIndex: 2,
+      image: frame2Img,
+      geometry: frame2Geom,
+    });
+    expect(state.video.activeFrameIndex).toBe(2);
+    expect(state.paint.strokes).toHaveLength(0);
+    expect(state.video.frameEditSessions[0]?.paint.strokes).toHaveLength(1);
+
+    // Returning to frame 0 restores the exact paused session edits and geometry
+    state = editorReducer(state, {
+      type: 'VIDEO_ENTER_STILL_FRAME',
+      frameIndex: 0,
+      image: frame0Img,
+    });
+    expect(state.paint.strokes).toHaveLength(1);
+    expect(state.geometry.data?.imageId).toBe('vid_still_f0');
+
+    // Starting playback exits still-frame edit, preserves frameEditSessions + global artworks
+    state = editorReducer(state, { type: 'VIDEO_SET_PLAYING', playing: true });
+    expect(state.video.isPlaying).toBe(true);
+    expect(state.video.isEditingStillFrame).toBe(false);
+    expect(state.image).toBeNull();
+    expect(state.paint.strokes).toHaveLength(0);
+    expect(state.paint.artworks).toHaveLength(1);
+    expect(state.video.frameEditSessions[0]?.paint.strokes).toHaveLength(1);
+
+    // Defaults reflect keyframe-first fusion and Screened Poisson mesh
+    expect(initialEditorState.video.fusionParams.keyframesOnly).toBe(true);
+    expect(initialEditorState.video.meshParams.method).toBe('poisson');
+
+    // Re-enter frame 0, then remove frame 0 session -> clears active frame paint and session
+    state = editorReducer(state, {
+      type: 'VIDEO_ENTER_STILL_FRAME',
+      frameIndex: 0,
+      image: frame0Img,
+    });
+    expect(state.paint.strokes).toHaveLength(1);
+    state = editorReducer(state, {
+      type: 'VIDEO_SET_COMPILED_LAYERS',
+      layers: [
+        {
+          id: 'layer_f0',
+          sourceFrameIndex: 0,
+          label: 'Brush 1',
+          kind: 'mesh',
+          revisionKey: 'r1',
+          opacity: 1,
+          visible: true,
+          verticesThreejs: new Float32Array(0),
+          uvs: new Float32Array(0),
+          indices: new Uint32Array(0),
+          texWidth: 1,
+          texHeight: 1,
+          rgbaPremul: new Uint8Array(4),
+          occlusionEnabled: true,
+        },
+      ],
+    });
+    state = editorReducer(state, { type: 'VIDEO_REMOVE_FRAME_SESSION', frameIndex: 0 });
+    expect(state.video.frameEditSessions[0]).toBeUndefined();
+    expect(state.video.compiledWorldLayers).toHaveLength(0);
+    expect(state.paint.strokes).toHaveLength(0);
+    expect(state.paint.artworks).toHaveLength(1);
+  });
+
+  it('recovers loading flags, rejects stale image responses, pauses playback for artwork, and exits stale still sessions', () => {
+    const imgA = createStubImage('photo_a', 100, 80);
+    const imgB = createStubImage('photo_b', 120, 90);
+    const geomA = createStubGeometry('photo_a');
+    const appA = createStubAppearance('photo_a');
+
+    // Photo multi-step menu navigation + image replacement with late/stale async results
+    let state = editorReducer(initialEditorState, { type: 'IMPORT_SUCCESS', image: imgA });
+    state = editorReducer(state, { type: 'GEOMETRY_START' });
+    state = editorReducer(state, { type: 'GEOMETRY_SUCCESS', data: geomA });
+    state = editorReducer(state, { type: 'SET_VIEW_MODE', mode: 'normals' });
+    expect(state.viewMode).toBe('normals');
+    state = editorReducer(state, { type: 'SET_ACTIVE_TOOL', tool: 'select-surface' });
+    expect(state.viewMode).toBe('rgb');
+
+    // Start new geometry + appearance inference, then trigger replace import that fails
+    state = editorReducer(state, { type: 'GEOMETRY_START' });
+    state = editorReducer(state, { type: 'APPEARANCE_START' });
+    state = editorReducer(state, { type: 'IMPORT_START' });
+    expect(state.geometry.status).toBe('ready');
+    expect(state.appearance.status).toBe('idle');
+    state = editorReducer(state, { type: 'IMPORT_ERROR', message: 'Corrupt upload' });
+    expect(state.isLoading).toBe(false);
+    expect(state.image).toBe(imgA);
+
+    // Replace photoA with photoB -> late responses for photoA must be ignored
+    state = editorReducer(state, { type: 'IMPORT_SUCCESS', image: imgB });
+    state = editorReducer(state, { type: 'GEOMETRY_SUCCESS', data: geomA });
+    state = editorReducer(state, { type: 'APPEARANCE_SUCCESS', data: appA });
+    expect(state.geometry.data).toBeNull();
+    expect(state.appearance.data).toBeNull();
+
+    // Video playback -> open artwork pauses video; cancel keyframe loading recovers status
+    const video = createStubVideo('vid_nav');
+    const reconA = createStubReconstruction('vid_nav');
+    const reconB = {
+      ...reconA,
+      metadata: { ...reconA.metadata, reconstruction_id: 'recon_2' },
+    };
+    state = editorReducer(state, { type: 'VIDEO_IMPORT_SUCCESS', video });
+    state = editorReducer(state, {
+      type: 'VIDEO_RECON_SUCCESS',
+      videoId: 'vid_nav',
+      data: reconA,
+    });
+    state = editorReducer(state, { type: 'VIDEO_KF_GEOMETRY_START' });
+    expect(state.video.keyframeGeometryStatus).toBe('loading');
+    state = editorReducer(state, {
+      type: 'VIDEO_KF_GEOMETRY_CANCEL',
+      reconstructionId: reconA.metadata.reconstruction_id,
+    });
+    expect(state.video.keyframeGeometryStatus).toBe('idle');
+
+    state = editorReducer(state, { type: 'VIDEO_SET_PLAYING', playing: true });
+    expect(state.video.isPlaying).toBe(true);
+    state = editorReducer(state, { type: 'SET_WORKSPACE_MODE', mode: 'artwork' });
+    expect(state.video.isPlaying).toBe(false);
+
+    // Re-running VGGT reconstruction to a new reconId while paused exits stale still frame
+    const frame0Img = createStubImage('vid_nav_f0', 640, 360);
+    state = editorReducer(state, { type: 'SET_WORKSPACE_MODE', mode: 'photo' });
+    state = editorReducer(state, {
+      type: 'VIDEO_ENTER_STILL_FRAME',
+      frameIndex: 0,
+      image: frame0Img,
+      geometry: createStubGeometry('vid_nav_f0'),
+    });
+    expect(state.video.isEditingStillFrame).toBe(true);
+    state = editorReducer(state, {
+      type: 'VIDEO_RECON_SUCCESS',
+      videoId: 'vid_nav',
+      data: reconB,
+    });
+    expect(state.video.isEditingStillFrame).toBe(false);
+    expect(state.image).toBeNull();
+    expect(state.geometry.data).toBeNull();
+
+    // Switching reconstruction backend and toggling dynamic occlusion preserve valid state.
+    state = editorReducer(state, { type: 'VIDEO_SET_BACKEND', backend: 'vggt-nc' });
+    expect(state.video.backend).toBe('vggt-nc');
+    state = editorReducer(state, { type: 'VIDEO_SET_BACKEND', backend: 'vipe' });
+    expect(state.video.backend).toBe('vipe');
+    state = editorReducer(state, { type: 'VIDEO_SET_BACKEND', backend: 'colmap' });
+    expect(state.video.backend).toBe('colmap');
+    state = editorReducer(state, { type: 'VIDEO_OCCLUSION_TOGGLE', enabled: false });
+    expect(state.video.occlusionEnabled).toBe(false);
+  });
 });
