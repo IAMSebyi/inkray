@@ -1,0 +1,28 @@
+backend/app/api/videos.py
+  h_af746f1f05a814 1-228
+backend/app/video/__init__.py
+  h_af746f1f05a814 1-25
+backend/app/video/decoder.py
+  h_af746f1f05a814 1-316
+backend/app/video/jobs.py
+  h_af746f1f05a814 1-888
+backend/app/video/keyframe_selector.py
+  h_af746f1f05a814 1-383
+backend/app/video/models.py
+  h_af746f1f05a814 1-152
+backend/app/video/storage.py
+  h_af746f1f05a814 1-239
+backend/tests/test_video_pipeline.py
+  h_af746f1f05a814 1-290
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "198d07cb944eefbe9e283cced002848ca308507e",
+  "prompts": {},
+  "humans": {
+    "h_af746f1f05a814": {
+      "author": "Iorga Sebastian George <sebyiorga95@yahoo.com>"
+    }
+  }
+}
