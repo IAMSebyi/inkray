@@ -1,0 +1,52 @@
+frontend/src/utils/fileValidation.test.ts
+  h_af746f1f05a814 4-6,68-93
+  h_af746f1f05a814 2-3,7,94-95
+frontend/src/types/editor.ts
+  h_af746f1f05a814 152-155
+  h_af746f1f05a814 156-158,162-163,173-176,182,188-191
+frontend/src/painting/videoPlacement.ts
+  h_af746f1f05a814 1-376
+frontend/src/geometry/videoSurfaceEditing.test.ts
+  h_af746f1f05a814 1-574
+frontend/src/api/backend.ts
+  h_af746f1f05a814 17-20,44-47
+frontend/src/api/geometryClient.ts
+  h_af746f1f05a814 71,73,75,114,124-133
+frontend/src/api/reconstructionClient.test.ts
+  h_af746f1f05a814 1-108
+frontend/src/api/reconstructionClient.ts
+  h_af746f1f05a814 1-654
+frontend/src/api/videoClient.ts
+  h_af746f1f05a814 1-117
+frontend/src/geometry/cameraConventions.test.ts
+  h_af746f1f05a814 1-73
+frontend/src/geometry/cameraConventions.ts
+  h_af746f1f05a814 1-257
+frontend/src/geometry/videoCameraProjection.ts
+  h_af746f1f05a814 1-437
+frontend/src/geometry/videoSurfacePicking.ts
+  h_af746f1f05a814 1-801
+frontend/src/geometry/videoSurfaceTracking.test.ts
+  h_af746f1f05a814 1-177
+frontend/src/painting/videoOccluderBuilder.ts
+  h_af746f1f05a814 1-209
+frontend/src/painting/videoWorldSync.test.ts
+  h_af746f1f05a814 1-302
+frontend/src/painting/videoWorldSync.ts
+  h_af746f1f05a814 1-617
+frontend/src/types/video.ts
+  h_af746f1f05a814 1-387
+frontend/src/utils/fileValidation.ts
+  h_af746f1f05a814 125-160
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0cc3568e7d654da87ba6cbbad2c978896fd5564d",
+  "prompts": {},
+  "humans": {
+    "h_af746f1f05a814": {
+      "author": "Iorga Sebastian George <sebyiorga95@yahoo.com>"
+    }
+  }
+}
