@@ -27,16 +27,34 @@ def _rotation_from_display_matrix_bytes(raw: bytes) -> int | None:
     return int((round(deg / 90.0) * 90) % 360)
 
 
-def _rotation_from_side_data_mapping(side_data: object) -> int | None:
+def _extract_side_data_pairs(side_data: object) -> list[tuple[object, object]]:
     if side_data is None:
-        return None
+        return []
+    if isinstance(side_data, dict):
+        return list(side_data.items())
+    # PyAV < 16 SideDataContainer yields SideData values from __iter__, so Mapping.items() raises KeyError.
+    if hasattr(side_data, "__iter__"):
+        pairs: list[tuple[object, object]] = []
+        for entry in side_data:
+            if hasattr(entry, "buffer_size") or isinstance(entry, (bytes, bytearray, memoryview)):
+                pairs.append((getattr(entry, "type", ""), entry))
+            elif hasattr(side_data, "__getitem__"):
+                try:
+                    pairs.append((entry, side_data[entry]))
+                except (KeyError, TypeError):
+                    continue
+        if pairs:
+            return pairs
     if hasattr(side_data, "items"):
-        pairs = list(side_data.items())
-    elif hasattr(side_data, "__iter__"):
-        pairs = [(getattr(item, "type", ""), item) for item in side_data]
-    else:
-        return None
-    for key, val in pairs:
+        try:
+            return list(side_data.items())
+        except (KeyError, TypeError):
+            return []
+    return []
+
+
+def _rotation_from_side_data_mapping(side_data: object) -> int | None:
+    for key, val in _extract_side_data_pairs(side_data):
         key_name = getattr(key, "name", None) or str(key)
         normalized = key_name.lower().replace("_", "").replace(" ", "")
         if "displaymatrix" not in normalized:

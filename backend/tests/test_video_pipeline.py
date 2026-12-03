@@ -291,9 +291,10 @@ def test_video_store_and_decoder_zero_caps_allow_unbounded_inputs(tmp_path: Path
 
 
 def test_stream_rotation_supports_uppercase_and_empty_coded_side_data() -> None:
+    from collections.abc import Mapping
     from types import SimpleNamespace
 
-    from app.video.decoder import _extract_stream_rotation_deg
+    from app.video.decoder import _extract_stream_rotation_deg, _rotation_from_side_data_mapping
 
     mat90 = struct.pack("9i", 0, -65536, 0, 65536, 0, 0, 0, 0, 1073741824)
     stream_upper = SimpleNamespace(
@@ -309,3 +310,28 @@ def test_stream_rotation_supports_uppercase_and_empty_coded_side_data() -> None:
         metadata={"rotate": "270"},
     )
     assert _extract_stream_rotation_deg(stream_meta) == 270  # type: ignore[arg-type]
+
+    # Reproduce PyAV < 16 SideDataContainer where __iter__ yields SideData values while __getitem__ expects type key.
+    class _FakeSideDataItem:
+        type = "DISPLAYMATRIX"
+        buffer_size = 36
+
+        def __bytes__(self) -> bytes:
+            return mat90
+
+    class _FakeLegacySideDataContainer(Mapping[object, object]):
+        def __init__(self) -> None:
+            self._item = _FakeSideDataItem()
+
+        def __getitem__(self, key: object) -> object:
+            if key == "DISPLAYMATRIX":
+                return self._item
+            raise KeyError(key)
+
+        def __iter__(self):  # type: ignore[override]
+            return iter([self._item])
+
+        def __len__(self) -> int:
+            return 1
+
+    assert _rotation_from_side_data_mapping(_FakeLegacySideDataContainer()) == 90
