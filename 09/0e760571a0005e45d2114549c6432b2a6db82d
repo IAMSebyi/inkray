@@ -1,0 +1,20 @@
+backend/app/reconstruction/vipe.py
+  h_af746f1f05a814 10,150-153,157-167
+backend/app/video/decoder.py
+  h_af746f1f05a814 20-27,29-64,77-95,193,206-219
+backend/tests/test_video_pipeline.py
+  h_af746f1f05a814 291-311
+backend/tests/test_vipe_reconstructor.py
+  h_af746f1f05a814 86-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "090e760571a0005e45d2114549c6432b2a6db82d",
+  "prompts": {},
+  "humans": {
+    "h_af746f1f05a814": {
+      "author": "Iorga Sebastian George <sebyiorga95@yahoo.com>"
+    }
+  }
+}
