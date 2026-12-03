@@ -39,5 +39,7 @@ upstream licenses:
   CC BY-NC-SA 4.0 notice.
 - IID-in-the-Wild (compphoto/Intrinsic): provided for academic / non-commercial
   use only; methodology is patent pending.
+- VGGT-1B (facebookresearch/vggt, facebook/VGGT-1B): governed by the VGGT
+  License v1 (Meta Research Materials / Acceptable Use terms).
 
 See the README for links to the upstream terms.
