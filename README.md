@@ -11,7 +11,7 @@ Inkray also includes an **experimental multi-view 3D video reconstruction and vi
 
 ![Surface-aware painting and artwork placement in Inkray](assets/inkray-demo.gif)
 
-*Demo recorded in Inkray v1.0 (single-image 3D painting, curved wrapping, and relighting).*
+*Demo recorded in Inkray v0.1 (single-image 3D painting, curved wrapping, and relighting).*
 
 ---
 
@@ -345,7 +345,7 @@ python scripts/evaluate_appearance.py         # Synthetic shading calibration ev
 ```text
 inkray/
 |-- assets/
-|   \-- inkray-demo.gif     # Inkray v1.0 demo showcase
+|   \-- inkray-demo.gif     # Inkray v0.1 demo showcase
 |-- frontend/
 |   |-- e2e/                # Playwright end-to-end tests
 |   |-- src/
