@@ -1,0 +1,14 @@
+backend/pyproject.toml
+  h_af746f1f05a814 18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0e589dc9e448a96ad5c965b86126f5f410fb8642",
+  "prompts": {},
+  "humans": {
+    "h_af746f1f05a814": {
+      "author": "Iorga Sebastian George <sebyiorga95@yahoo.com>"
+    }
+  }
+}
