@@ -156,6 +156,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   const videoKfGeomAbortRef = useRef<AbortController | null>(null);
   const videoStillEnterAbortRef = useRef<AbortController | null>(null);
   const videoAlignedMonoAbortRef = useRef<AbortController | null>(null);
+  const videoModeProjectAbortRef = useRef<AbortController | null>(null);
   const videoFusionAbortRef = useRef<AbortController | null>(null);
   const videoMeshAbortRef = useRef<AbortController | null>(null);
   const videoTrackSurfaceAbortRef = useRef<AbortController | null>(null);
@@ -167,8 +168,27 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     controller: AbortController;
     promise: Promise<Record<number, VideoKeyframeGeometry> | null>;
   } | null>(null);
+  const [isPreparingStillFrame, setIsPreparingStillFrame] = useState(false);
   const geometryInFlightRef = useRef(false);
   const appearanceInFlightRef = useRef(false);
+  const videoReconInFlightRef = useRef(false);
+  const videoFusionInFlightRef = useRef(false);
+  const videoMeshInFlightRef = useRef(false);
+  const videoOcclusionInFlightRef = useRef(false);
+  const videoAlignedMonoInFlightRef = useRef(false);
+  const videoStillPreparingRef = useRef(false);
+  const videoTrackSurfaceInFlightRef = useRef(false);
+  const hasConflictingVideoSceneTask = useCallback(
+    () =>
+      videoReconInFlightRef.current ||
+      videoFusionInFlightRef.current ||
+      videoMeshInFlightRef.current ||
+      videoOcclusionInFlightRef.current ||
+      videoAlignedMonoInFlightRef.current ||
+      videoStillPreparingRef.current ||
+      geometryInFlightRef.current,
+    [],
+  );
   const activeImageRef = useRef<LoadedImage | null>(null);
   const compiledSessionCacheRef = useRef<
     Map<
@@ -198,6 +218,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     videoKeyframesAbortRef.current = null;
     videoReconAbortRef.current?.abort();
     videoReconAbortRef.current = null;
+    videoReconInFlightRef.current = false;
     videoDepthAbortRef.current?.abort();
     videoDepthAbortRef.current = null;
     videoKfGeomAbortRef.current?.abort();
@@ -206,16 +227,25 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     videoKfGeomInFlightRef.current = null;
     videoStillEnterAbortRef.current?.abort();
     videoStillEnterAbortRef.current = null;
+    videoStillPreparingRef.current = false;
+    setIsPreparingStillFrame(false);
     videoAlignedMonoAbortRef.current?.abort();
     videoAlignedMonoAbortRef.current = null;
+    videoAlignedMonoInFlightRef.current = false;
+    videoModeProjectAbortRef.current?.abort();
+    videoModeProjectAbortRef.current = null;
     videoFusionAbortRef.current?.abort();
     videoFusionAbortRef.current = null;
+    videoFusionInFlightRef.current = false;
     videoMeshAbortRef.current?.abort();
     videoMeshAbortRef.current = null;
+    videoMeshInFlightRef.current = false;
     videoTrackSurfaceAbortRef.current?.abort();
     videoTrackSurfaceAbortRef.current = null;
+    videoTrackSurfaceInFlightRef.current = false;
     videoOcclusionAbortRef.current?.abort();
     videoOcclusionAbortRef.current = null;
+    videoOcclusionInFlightRef.current = false;
     if (videoScrubTimerRef.current !== null) {
       window.clearTimeout(videoScrubTimerRef.current);
       videoScrubTimerRef.current = null;
@@ -488,7 +518,15 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     ) => {
       const current = stateRef.current;
       const video = current.video.data;
-      if (!video) return;
+      if (
+        !video ||
+        videoReconInFlightRef.current ||
+        videoFusionInFlightRef.current ||
+        videoMeshInFlightRef.current ||
+        videoOcclusionInFlightRef.current
+      ) {
+        return;
+      }
 
       const total = video.metadata.frame_count;
       const frameIndex = Math.max(
@@ -502,8 +540,13 @@ export function EditorProvider({ children }: { children: ReactNode }) {
       videoStillEnterAbortRef.current?.abort();
       videoAlignedMonoAbortRef.current?.abort();
       videoAlignedMonoAbortRef.current = null;
+      videoAlignedMonoInFlightRef.current = false;
+      videoModeProjectAbortRef.current?.abort();
+      videoModeProjectAbortRef.current = null;
       const controller = new AbortController();
       videoStillEnterAbortRef.current = controller;
+      videoStillPreparingRef.current = true;
+      setIsPreparingStillFrame(true);
 
       cancelActiveStrokes();
       dispatch({ type: 'VIDEO_SNAPSHOT_STILL_SESSION' });
@@ -531,6 +574,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
         let geometry: GeometryData | null = existingSession?.geometry ?? null;
         let alignment: DepthAlignmentInfo | null = existingSession?.alignmentInfo ?? null;
         let geometryResults: GeometryData[] | undefined;
+        let alignErrorMessage: string | null = null;
 
         const targetMode: VideoGeometryMode =
           options.preferAlignedMono || latest.video.geometryMode === 'aligned_mono'
@@ -610,6 +654,12 @@ export function EditorProvider({ children }: { children: ReactNode }) {
               if (alignErr instanceof DOMException && alignErr.name === 'AbortError') {
                 throw alignErr;
               }
+              if (options.preferAlignedMono) {
+                alignErrorMessage =
+                  alignErr instanceof Error
+                    ? alignErr.message
+                    : 'Failed to align monocular frame geometry.';
+              }
             }
           }
         } else if (geometry) {
@@ -631,10 +681,18 @@ export function EditorProvider({ children }: { children: ReactNode }) {
           alignment,
           activateTool: options.activateTool,
         });
+        if (alignErrorMessage !== null) {
+          dispatch({ type: 'GEOMETRY_ERROR', imageId: frameImage.id, message: alignErrorMessage });
+        } else if (options.preferAlignedMono && alignment !== null) {
+          dispatch({ type: 'VIDEO_SET_GEOMETRY_MODE', geometryMode: 'aligned_mono' });
+        }
         cursorStore.setSample(null);
       } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') {
           return;
+        }
+        if (stateRef.current.geometry.status === 'loading') {
+          dispatch({ type: 'GEOMETRY_CANCEL' });
         }
         const message =
           error instanceof Error ? error.message : 'Failed to decode paused video frame.';
@@ -642,6 +700,8 @@ export function EditorProvider({ children }: { children: ReactNode }) {
       } finally {
         if (videoStillEnterAbortRef.current === controller) {
           videoStillEnterAbortRef.current = null;
+          videoStillPreparingRef.current = false;
+          setIsPreparingStillFrame(false);
         }
       }
     },
@@ -664,7 +724,14 @@ export function EditorProvider({ children }: { children: ReactNode }) {
         videoScrubTimerRef.current = null;
       }
       videoStillEnterAbortRef.current?.abort();
+      videoStillEnterAbortRef.current = null;
+      videoStillPreparingRef.current = false;
+      setIsPreparingStillFrame(false);
       videoAlignedMonoAbortRef.current?.abort();
+      videoAlignedMonoAbortRef.current = null;
+      videoAlignedMonoInFlightRef.current = false;
+      videoModeProjectAbortRef.current?.abort();
+      videoModeProjectAbortRef.current = null;
       cancelActiveStrokes();
       activeImageRef.current = null;
       dispatch({ type: 'VIDEO_EXIT_STILL_TO_PLAYBACK', playAfter });
@@ -715,7 +782,14 @@ export function EditorProvider({ children }: { children: ReactNode }) {
           videoScrubTimerRef.current = null;
         }
         videoStillEnterAbortRef.current?.abort();
+        videoStillEnterAbortRef.current = null;
+        videoStillPreparingRef.current = false;
+        setIsPreparingStillFrame(false);
         videoAlignedMonoAbortRef.current?.abort();
+        videoAlignedMonoAbortRef.current = null;
+        videoAlignedMonoInFlightRef.current = false;
+        videoModeProjectAbortRef.current?.abort();
+        videoModeProjectAbortRef.current = null;
         cancelActiveStrokes();
         activeImageRef.current = null;
         dispatch({ type: 'VIDEO_SET_PLAYING', playing: true });
@@ -742,45 +816,68 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     dispatch({ type: 'VIDEO_SET_POSE_MODE', poseMode });
   }, []);
 
-  const setVideoGeometryMode = useCallback((geometryMode: VideoGeometryMode) => {
-    dispatch({ type: 'VIDEO_SET_GEOMETRY_MODE', geometryMode });
-    const current = stateRef.current;
-    const recon = current.video.reconstruction;
-    const frameImg = activeImageRef.current;
-    if (
-      !current.video.isEditingStillFrame ||
-      !recon ||
-      !frameImg ||
-      geometryMode === 'aligned_mono' ||
-      hasGeometryDependentEdits(current.paint)
-    ) {
-      return;
-    }
-    const meshId =
-      geometryMode === 'mesh' || (geometryMode === 'projected' && current.video.mesh)
-        ? (current.video.mesh?.meshId ?? null)
-        : null;
-    const fusionId =
-      geometryMode === 'fused' || (!meshId && current.video.fusion)
-        ? (current.video.fusion?.fusionId ?? null)
-        : null;
-    const reconId = recon.metadata.reconstruction_id;
-    const frameIndex = current.video.activeFrameIndex;
-    void fetchProjectedFrameGeometry(reconId, frameImg, frameIndex, { fusionId, meshId })
-      .then((projected) => {
-        if (
-          readCurrentImageId(activeImageRef) === frameImg.id &&
-          stateRef.current.video.reconstruction?.metadata.reconstruction_id === reconId &&
-          stateRef.current.video.activeFrameIndex === frameIndex &&
-          stateRef.current.video.geometryMode === geometryMode &&
-          !hasGeometryDependentEdits(stateRef.current.paint)
-        ) {
-          dispatch({ type: 'GEOMETRY_SUCCESS', data: projected });
-          dispatch({ type: 'ACTIVATE_GEOMETRY', id: projected.metadata.id });
-        }
-      })
-      .catch(() => {});
-  }, []);
+  const setVideoGeometryMode = useCallback(
+    (geometryMode: VideoGeometryMode) => {
+      if (hasConflictingVideoSceneTask()) return;
+      videoModeProjectAbortRef.current?.abort();
+      videoModeProjectAbortRef.current = null;
+      dispatch({ type: 'VIDEO_SET_GEOMETRY_MODE', geometryMode });
+      const current = stateRef.current;
+      const recon = current.video.reconstruction;
+      const frameImg = activeImageRef.current;
+      if (
+        !current.video.isEditingStillFrame ||
+        !recon ||
+        !frameImg ||
+        geometryMode === 'aligned_mono' ||
+        hasGeometryDependentEdits(current.paint) ||
+        videoAlignedMonoInFlightRef.current
+      ) {
+        return;
+      }
+      const meshId =
+        geometryMode === 'mesh' || (geometryMode === 'projected' && current.video.mesh)
+          ? (current.video.mesh?.meshId ?? null)
+          : null;
+      const fusionId =
+        geometryMode === 'fused' || (!meshId && current.video.fusion)
+          ? (current.video.fusion?.fusionId ?? null)
+          : null;
+      const reconId = recon.metadata.reconstruction_id;
+      const frameIndex = current.video.activeFrameIndex;
+      const controller = new AbortController();
+      videoModeProjectAbortRef.current = controller;
+      void fetchProjectedFrameGeometry(
+        reconId,
+        frameImg,
+        frameIndex,
+        { fusionId, meshId },
+        controller.signal,
+      )
+        .then((projected) => {
+          if (
+            !isSignalAborted(controller.signal) &&
+            readCurrentImageId(activeImageRef) === frameImg.id &&
+            stateRef.current.video.isEditingStillFrame &&
+            stateRef.current.video.reconstruction?.metadata.reconstruction_id === reconId &&
+            stateRef.current.video.activeFrameIndex === frameIndex &&
+            stateRef.current.video.geometryMode === geometryMode &&
+            !videoAlignedMonoInFlightRef.current &&
+            !hasGeometryDependentEdits(stateRef.current.paint)
+          ) {
+            dispatch({ type: 'GEOMETRY_SUCCESS', data: projected });
+            dispatch({ type: 'ACTIVATE_GEOMETRY', id: projected.metadata.id });
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (videoModeProjectAbortRef.current === controller) {
+            videoModeProjectAbortRef.current = null;
+          }
+        });
+    },
+    [hasConflictingVideoSceneTask],
+  );
 
   const reconstructVideo = useCallback(
     async (
@@ -790,6 +887,17 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     ) => {
       const activeVideo = stateRef.current.video.data;
       if (!activeVideo) return;
+      if (
+        videoReconInFlightRef.current ||
+        videoFusionInFlightRef.current ||
+        videoMeshInFlightRef.current ||
+        videoOcclusionInFlightRef.current ||
+        videoAlignedMonoInFlightRef.current ||
+        videoStillPreparingRef.current ||
+        videoTrackSurfaceInFlightRef.current
+      ) {
+        return;
+      }
 
       const resolvedBackend = backendOverride ?? stateRef.current.video.backend;
       const resolvedPoseMode: PoseMode =
@@ -801,9 +909,28 @@ export function EditorProvider({ children }: { children: ReactNode }) {
               : 'slerp'
             : stateRef.current.video.poseMode;
 
+      videoKeyframesAbortRef.current?.abort();
+      videoKeyframesAbortRef.current = null;
+      videoStillEnterAbortRef.current?.abort();
+      videoStillEnterAbortRef.current = null;
+      videoStillPreparingRef.current = false;
+      setIsPreparingStillFrame(false);
+      videoModeProjectAbortRef.current?.abort();
+      videoModeProjectAbortRef.current = null;
+      videoAlignedMonoAbortRef.current?.abort();
+      videoAlignedMonoAbortRef.current = null;
+      videoFusionAbortRef.current?.abort();
+      videoFusionAbortRef.current = null;
+      videoMeshAbortRef.current?.abort();
+      videoMeshAbortRef.current = null;
+      videoOcclusionAbortRef.current?.abort();
+      videoOcclusionAbortRef.current = null;
+      videoTrackSurfaceAbortRef.current?.abort();
+      videoTrackSurfaceAbortRef.current = null;
       videoReconAbortRef.current?.abort();
       const controller = new AbortController();
       videoReconAbortRef.current = controller;
+      videoReconInFlightRef.current = true;
       dispatch({ type: 'VIDEO_RECON_START', videoId: activeVideo.id });
 
       try {
@@ -863,6 +990,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
       } finally {
         if (videoReconAbortRef.current === controller) {
           videoReconAbortRef.current = null;
+          videoReconInFlightRef.current = false;
         }
       }
     },
@@ -873,7 +1001,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     const current = stateRef.current;
     const video = current.video.data;
     const recon = current.video.reconstruction;
-    if (!video || !recon) return;
+    if (!video || !recon || hasConflictingVideoSceneTask()) return;
 
     if (!current.video.isEditingStillFrame || !activeImageRef.current) {
       await enterVideoStillFrame(current.video.activeFrameIndex, { preferAlignedMono: true });
@@ -883,9 +1011,12 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     const targetImage = activeImageRef.current;
     const frameIndex = current.video.activeFrameIndex;
     const fusionId = current.video.fusion?.fusionId ?? null;
+    videoModeProjectAbortRef.current?.abort();
+    videoModeProjectAbortRef.current = null;
     videoAlignedMonoAbortRef.current?.abort();
     const controller = new AbortController();
     videoAlignedMonoAbortRef.current = controller;
+    videoAlignedMonoInFlightRef.current = true;
     cancelActiveStrokes();
     dispatch({ type: 'GEOMETRY_START' });
 
@@ -926,11 +1057,13 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     } finally {
       if (videoAlignedMonoAbortRef.current === controller) {
         videoAlignedMonoAbortRef.current = null;
+        videoAlignedMonoInFlightRef.current = false;
       }
     }
   }, [
     cancelActiveStrokes,
     enterVideoStillFrame,
+    hasConflictingVideoSceneTask,
     normalModel,
     refineGeometryNormals,
     requestedGeometry,
@@ -944,13 +1077,14 @@ export function EditorProvider({ children }: { children: ReactNode }) {
 
   const runVideoDepthFusion = useCallback(async () => {
     const recon = stateRef.current.video.reconstruction;
-    if (!recon) return;
+    if (!recon || hasConflictingVideoSceneTask()) return;
     const reconId = recon.metadata.reconstruction_id;
     const params = stateRef.current.video.fusionParams;
 
     videoFusionAbortRef.current?.abort();
     const controller = new AbortController();
     videoFusionAbortRef.current = controller;
+    videoFusionInFlightRef.current = true;
     dispatch({ type: 'VIDEO_FUSION_START', reconstructionId: reconId });
 
     try {
@@ -979,24 +1113,32 @@ export function EditorProvider({ children }: { children: ReactNode }) {
 
       const fusion = await fetchDepthFusionData(reconId, job.fusion_id, controller.signal);
       if (controller.signal.aborted) return;
+      videoModeProjectAbortRef.current?.abort();
+      videoModeProjectAbortRef.current = null;
       dispatch({ type: 'VIDEO_FUSION_SUCCESS', reconstructionId: reconId, fusion });
       dispatch({ type: 'VIDEO_SET_GEOMETRY_MODE', geometryMode: 'fused' });
 
-      if (stateRef.current.video.isEditingStillFrame && activeImageRef.current) {
+      const preProjVideo = stateRef.current.video;
+      if (preProjVideo.isEditingStillFrame && activeImageRef.current) {
         const frameImg = activeImageRef.current;
+        const targetFrameIndex = preProjVideo.activeFrameIndex;
         const projected = await fetchProjectedFrameGeometry(
           reconId,
           frameImg,
-          stateRef.current.video.activeFrameIndex,
+          targetFrameIndex,
           { fusionId: fusion.fusionId },
           controller.signal,
         );
+        const postProj = stateRef.current;
         if (
           !isSignalAborted(controller.signal) &&
+          postProj.video.isEditingStillFrame &&
+          postProj.video.reconstruction?.metadata.reconstruction_id === reconId &&
+          postProj.video.activeFrameIndex === targetFrameIndex &&
           readCurrentImageId(activeImageRef) === frameImg.id
         ) {
           dispatch({ type: 'GEOMETRY_SUCCESS', data: projected });
-          if (!hasGeometryDependentEdits(stateRef.current.paint)) {
+          if (!hasGeometryDependentEdits(postProj.paint)) {
             dispatch({ type: 'ACTIVATE_GEOMETRY', id: projected.metadata.id });
           }
         }
@@ -1011,13 +1153,15 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     } finally {
       if (videoFusionAbortRef.current === controller) {
         videoFusionAbortRef.current = null;
+        videoFusionInFlightRef.current = false;
       }
     }
-  }, []);
+  }, [hasConflictingVideoSceneTask]);
 
   const cancelVideoDepthFusion = useCallback(() => {
     videoFusionAbortRef.current?.abort();
     videoFusionAbortRef.current = null;
+    videoFusionInFlightRef.current = false;
     dispatch({ type: 'VIDEO_FUSION_CANCEL' });
   }, []);
 
@@ -1027,7 +1171,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
 
   const buildVideoMesh = useCallback(async () => {
     const recon = stateRef.current.video.reconstruction;
-    if (!recon) return;
+    if (!recon || hasConflictingVideoSceneTask()) return;
     const reconId = recon.metadata.reconstruction_id;
     const fusionId = stateRef.current.video.fusion?.fusionId ?? null;
     const params = stateRef.current.video.meshParams;
@@ -1035,27 +1179,34 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     videoMeshAbortRef.current?.abort();
     const controller = new AbortController();
     videoMeshAbortRef.current = controller;
+    videoMeshInFlightRef.current = true;
     dispatch({ type: 'VIDEO_MESH_START', reconstructionId: reconId });
 
     try {
       const mesh = await buildReconstructionMesh(reconId, params, fusionId, controller.signal);
       if (isSignalAborted(controller.signal)) return;
+      videoModeProjectAbortRef.current?.abort();
+      videoModeProjectAbortRef.current = null;
       dispatch({ type: 'VIDEO_MESH_SUCCESS', reconstructionId: reconId, mesh });
       dispatch({ type: 'VIDEO_SET_GEOMETRY_MODE', geometryMode: 'mesh' });
 
       const currentState = stateRef.current;
       const frameImg = activeImageRef.current;
+      const targetFrameIndex = currentState.video.activeFrameIndex;
       if (currentState.video.isEditingStillFrame && frameImg && currentState.video.data) {
         try {
           const projected = await fetchProjectedFrameGeometry(
             reconId,
             frameImg,
-            currentState.video.activeFrameIndex,
+            targetFrameIndex,
             { meshId: mesh.meshId },
             controller.signal,
           );
           if (
             !isSignalAborted(controller.signal) &&
+            stateRef.current.video.isEditingStillFrame &&
+            stateRef.current.video.reconstruction?.metadata.reconstruction_id === reconId &&
+            stateRef.current.video.activeFrameIndex === targetFrameIndex &&
             readCurrentImageId(activeImageRef) === frameImg.id
           ) {
             dispatch({ type: 'GEOMETRY_SUCCESS', data: projected });
@@ -1079,8 +1230,16 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     } finally {
       if (videoMeshAbortRef.current === controller) {
         videoMeshAbortRef.current = null;
+        videoMeshInFlightRef.current = false;
       }
     }
+  }, [hasConflictingVideoSceneTask]);
+
+  const cancelVideoMesh = useCallback(() => {
+    videoMeshAbortRef.current?.abort();
+    videoMeshAbortRef.current = null;
+    videoMeshInFlightRef.current = false;
+    dispatch({ type: 'VIDEO_MESH_CANCEL' });
   }, []);
 
   useEffect(() => {
@@ -1149,6 +1308,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   const cancelVideoReconstruction = useCallback(() => {
     videoReconAbortRef.current?.abort();
     videoReconAbortRef.current = null;
+    videoReconInFlightRef.current = false;
     dispatch({ type: 'VIDEO_RECON_CANCEL' });
   }, []);
 
@@ -1464,12 +1624,20 @@ export function EditorProvider({ children }: { children: ReactNode }) {
       const current = stateRef.current;
       const recon = current.video.reconstruction;
       const placement = current.video.placements.find((p) => p.id === placementId);
-      if (!recon || !placement) return;
+      if (
+        !recon ||
+        !placement ||
+        videoTrackSurfaceInFlightRef.current ||
+        hasConflictingVideoSceneTask()
+      ) {
+        return;
+      }
 
       const reconId = recon.metadata.reconstruction_id;
       videoTrackSurfaceAbortRef.current?.abort();
       const controller = new AbortController();
       videoTrackSurfaceAbortRef.current = controller;
+      videoTrackSurfaceInFlightRef.current = true;
       dispatch({ type: 'VIDEO_TRACKING_START', placementId });
 
       try {
@@ -1504,10 +1672,11 @@ export function EditorProvider({ children }: { children: ReactNode }) {
       } finally {
         if (videoTrackSurfaceAbortRef.current === controller) {
           videoTrackSurfaceAbortRef.current = null;
+          videoTrackSurfaceInFlightRef.current = false;
         }
       }
     },
-    [],
+    [hasConflictingVideoSceneTask],
   );
 
   const clearVideoPlacementTracking = useCallback((placementId: string) => {
@@ -1517,13 +1686,14 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   const runVideoDynamicOcclusion = useCallback(
     async (options?: { frameStride?: number; maxWidth?: number }) => {
       const recon = stateRef.current.video.reconstruction;
-      if (!recon) return;
+      if (!recon || hasConflictingVideoSceneTask()) return;
       const reconId = recon.metadata.reconstruction_id;
       const activeGeoModel = stateRef.current.video.fusionParams.geometryModel;
 
       videoOcclusionAbortRef.current?.abort();
       const controller = new AbortController();
       videoOcclusionAbortRef.current = controller;
+      videoOcclusionInFlightRef.current = true;
       dispatch({ type: 'VIDEO_OCCLUSION_START', reconstructionId: reconId });
 
       try {
@@ -1577,15 +1747,17 @@ export function EditorProvider({ children }: { children: ReactNode }) {
       } finally {
         if (videoOcclusionAbortRef.current === controller) {
           videoOcclusionAbortRef.current = null;
+          videoOcclusionInFlightRef.current = false;
         }
       }
     },
-    [],
+    [hasConflictingVideoSceneTask],
   );
 
   const cancelVideoDynamicOcclusion = useCallback(() => {
     videoOcclusionAbortRef.current?.abort();
     videoOcclusionAbortRef.current = null;
+    videoOcclusionInFlightRef.current = false;
     dispatch({ type: 'VIDEO_OCCLUSION_CANCEL' });
   }, []);
 
@@ -1686,8 +1858,15 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   const cancelGeometry = useCallback(() => {
     geometryAbortRef.current?.abort();
     geometryAbortRef.current = null;
+    videoStillEnterAbortRef.current?.abort();
+    videoStillEnterAbortRef.current = null;
+    videoStillPreparingRef.current = false;
+    setIsPreparingStillFrame(false);
     videoAlignedMonoAbortRef.current?.abort();
     videoAlignedMonoAbortRef.current = null;
+    videoAlignedMonoInFlightRef.current = false;
+    videoModeProjectAbortRef.current?.abort();
+    videoModeProjectAbortRef.current = null;
     geometryInFlightRef.current = false;
     surfaceSelectAbortRef.current?.abort();
     surfaceSelectAbortRef.current = null;
@@ -2315,6 +2494,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
       setVideoBackend,
       setVideoPoseMode,
       setVideoGeometryMode,
+      isPreparingStillFrame,
       enterVideoStillFrame,
       exitVideoStillToPlayback,
       removeVideoFrameSession,
@@ -2324,6 +2504,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
       cancelVideoDepthFusion,
       setMeshParams,
       buildVideoMesh,
+      cancelVideoMesh,
       loadVideoKeyframeDepth,
       selectVideoSurfaceAtPoint,
       clearVideoSurfaceSelection,
@@ -2414,6 +2595,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
       setVideoBackend,
       setVideoPoseMode,
       setVideoGeometryMode,
+      isPreparingStillFrame,
       enterVideoStillFrame,
       exitVideoStillToPlayback,
       removeVideoFrameSession,
@@ -2423,6 +2605,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
       cancelVideoDepthFusion,
       setMeshParams,
       buildVideoMesh,
+      cancelVideoMesh,
       loadVideoKeyframeDepth,
       selectVideoSurfaceAtPoint,
       clearVideoSurfaceSelection,

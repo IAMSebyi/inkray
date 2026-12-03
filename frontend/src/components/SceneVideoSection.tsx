@@ -9,7 +9,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { buildMeshPlyDownloadUrl } from '../api/reconstructionClient';
 import { useEditor } from '../hooks/useEditor';
 import { GEOMETRY_MODELS, NORMAL_MODELS, VIDEO_MODELS } from '../types/editor';
@@ -53,6 +53,7 @@ export function SceneVideoSection() {
   const {
     state,
     modelAvailability,
+    isPreparingStillFrame,
     geometryModel,
     setGeometryModel,
     refineGeometryNormals,
@@ -72,11 +73,13 @@ export function SceneVideoSection() {
     enterVideoStillFrame,
     exitVideoStillToPlayback,
     runAlignedFrameGeometry,
+    cancelGeometry,
     setFusionParams,
     runVideoDepthFusion,
     cancelVideoDepthFusion,
     setMeshParams,
     buildVideoMesh,
+    cancelVideoMesh,
     runVideoDynamicOcclusion,
     cancelVideoDynamicOcclusion,
     setVideoOcclusionEnabled,
@@ -87,7 +90,11 @@ export function SceneVideoSection() {
     clearVideoSurfaceSelection,
   } = useEditor();
 
+  const targetKeyframesInputId = useId();
   const [targetKeyframes, setTargetKeyframes] = useState(8);
+  const [keyframeDraft, setKeyframeDraft] = useState<{ videoId: string; text: string } | null>(
+    null,
+  );
   const [occlusionStride, setOcclusionStride] = useState(1);
 
   const {
@@ -111,6 +118,7 @@ export function SceneVideoSection() {
     occlusionError,
     occlusion,
     occlusionEnabled,
+    trackingStatus,
     keyframePreview,
     keyframePreviewStatus,
     keyframePreviewError,
@@ -134,11 +142,39 @@ export function SceneVideoSection() {
   const isRunning = reconstructionStatus === 'loading';
   const isFusing = fusionStatus === 'loading';
   const isMeshing = meshStatus === 'loading';
+  const isOccluding = occlusionStatus === 'loading';
+  const isTracking = trackingStatus === 'loading';
+  const isAligning = state.geometry.status === 'loading' || isPreparingStillFrame;
+  const isScenePipelineBusy = isRunning || isFusing || isMeshing || isOccluding || isAligning;
   const isSelectingSurface = state.activeTool === 'select-surface';
   const isFastFrameMode = geometryMode === 'aligned_mono';
   const editedFrameCount = Object.keys(frameEditSessions).length;
-  const maxSelectableKeyframes = Math.max(2, metadata.frame_count);
-  const clampedTargetKeyframes = Math.min(targetKeyframes, maxSelectableKeyframes);
+  const minSelectableKeyframes = metadata.frame_count <= 1 ? 1 : 2;
+  const maxSelectableKeyframes = Math.max(minSelectableKeyframes, metadata.frame_count);
+  const clampedTargetKeyframes = Math.max(
+    minSelectableKeyframes,
+    Math.min(targetKeyframes, maxSelectableKeyframes),
+  );
+  const activeKeyframeDraftText =
+    keyframeDraft?.videoId === video.id ? keyframeDraft.text : String(clampedTargetKeyframes);
+  const isKeyframeControlDisabled =
+    isScenePipelineBusy || isTracking || keyframePreviewStatus === 'loading';
+
+  const resolveTargetKeyframes = (rawValue?: string): number => {
+    const text = rawValue ?? (keyframeDraft?.videoId === video.id ? keyframeDraft.text : null);
+    if (text === null) return clampedTargetKeyframes;
+    const parsed = Number.parseInt(text, 10);
+    return Number.isFinite(parsed)
+      ? Math.max(minSelectableKeyframes, Math.min(maxSelectableKeyframes, parsed))
+      : clampedTargetKeyframes;
+  };
+
+  const commitKeyframeDraft = (rawValue?: string) => {
+    const text = rawValue ?? (keyframeDraft?.videoId === video.id ? keyframeDraft.text : null);
+    setKeyframeDraft(null);
+    if (text === null) return;
+    setTargetKeyframes(resolveTargetKeyframes(text));
+  };
   const selectedUiMeshMethod: 'poisson' | 'tsdf_marching_cubes' =
     meshParams.method === 'tsdf_marching_cubes' ? 'tsdf_marching_cubes' : 'poisson';
   const activePose = reconstruction?.metadata.poses.find(
@@ -157,27 +193,63 @@ export function SceneVideoSection() {
         models={VIDEO_MODELS}
         value={backend}
         unavailable={modelAvailability?.unavailable}
-        disabled={isRunning}
+        disabled={isScenePipelineBusy || isTracking}
         onChange={(m) => setVideoBackend(m)}
       />
 
-      <label className="inspector-control-row">
+      <div className="inspector-control-row">
         <span className="inspector-control-header">
-          <span>Target Keyframes</span>
-          <span className="mono">{Math.min(clampedTargetKeyframes, metadata.frame_count)}</span>
+          <label htmlFor={targetKeyframesInputId}>Target Keyframes</label>
+          <input
+            id={targetKeyframesInputId}
+            type="number"
+            className="inspector-number-input mono"
+            aria-label="Target Keyframes"
+            min={minSelectableKeyframes}
+            max={maxSelectableKeyframes}
+            step={1}
+            value={activeKeyframeDraftText}
+            disabled={isKeyframeControlDisabled}
+            onChange={(e) => {
+              const raw = e.target.value;
+              setKeyframeDraft({ videoId: video.id, text: raw });
+              const parsed = Number.parseInt(raw, 10);
+              if (
+                Number.isFinite(parsed) &&
+                parsed >= minSelectableKeyframes &&
+                parsed <= maxSelectableKeyframes
+              ) {
+                setTargetKeyframes(parsed);
+              }
+            }}
+            onBlur={() => commitKeyframeDraft()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                commitKeyframeDraft(e.currentTarget.value);
+                e.currentTarget.blur();
+              }
+            }}
+          />
         </span>
         <input
           type="range"
           className="inspector-range"
-          min={2}
+          aria-label="Target Keyframes slider"
+          min={minSelectableKeyframes}
           max={maxSelectableKeyframes}
           step={1}
           value={clampedTargetKeyframes}
-          disabled={isRunning || keyframePreviewStatus === 'loading'}
-          onChange={(e) => setTargetKeyframes(parseInt(e.target.value, 10))}
+          disabled={isKeyframeControlDisabled}
+          onChange={(e) => {
+            setKeyframeDraft(null);
+            const next = Number.parseInt(e.target.value, 10);
+            if (Number.isFinite(next)) {
+              setTargetKeyframes(next);
+            }
+          }}
         />
         <span className="inspector-empty-note">{formatBackendSummary(backend)}</span>
-      </label>
+      </div>
 
       <label className="inspector-control-row">
         <span className="inspector-control-header">
@@ -187,7 +259,7 @@ export function SceneVideoSection() {
         <select
           className="inspector-select"
           value={poseMode}
-          disabled={isRunning}
+          disabled={isScenePipelineBusy || isTracking}
           onChange={(e) => setVideoPoseMode(e.target.value as PoseMode)}
         >
           <option value="pnp_refined">Optical-Flow PnP + SLERP (Recommended)</option>
@@ -198,8 +270,8 @@ export function SceneVideoSection() {
       <button
         type="button"
         className="sidebar-action-button"
-        disabled={isRunning || keyframePreviewStatus === 'loading'}
-        onClick={() => void previewVideoKeyframes(clampedTargetKeyframes)}
+        disabled={isScenePipelineBusy || isTracking || keyframePreviewStatus === 'loading'}
+        onClick={() => void previewVideoKeyframes(resolveTargetKeyframes())}
       >
         <Sparkles size={13} strokeWidth={1.75} />
         <span>
@@ -253,8 +325,8 @@ export function SceneVideoSection() {
         <button
           type="button"
           className="sidebar-action-button"
-          disabled={Boolean(backendUnavailableReason)}
-          onClick={() => void reconstructVideo(clampedTargetKeyframes, poseMode, backend)}
+          disabled={Boolean(backendUnavailableReason) || isScenePipelineBusy || isTracking}
+          onClick={() => void reconstructVideo(resolveTargetKeyframes(), poseMode, backend)}
         >
           <Film size={13} strokeWidth={1.75} />
           <span>
@@ -286,7 +358,7 @@ export function SceneVideoSection() {
         models={GEOMETRY_MODELS}
         value={geometryModel}
         unavailable={modelAvailability?.unavailable}
-        disabled={state.geometry.status === 'loading'}
+        disabled={isScenePipelineBusy}
         onChange={setGeometryModel}
       />
 
@@ -294,6 +366,7 @@ export function SceneVideoSection() {
         <input
           type="checkbox"
           checked={refineGeometryNormals}
+          disabled={isScenePipelineBusy}
           onChange={(e) => setRefineGeometryNormals(e.target.checked)}
         />
         Refine depth with normals
@@ -305,7 +378,7 @@ export function SceneVideoSection() {
           models={NORMAL_MODELS}
           value={normalModel}
           unavailable={modelAvailability?.unavailable}
-          disabled={state.geometry.status === 'loading'}
+          disabled={isScenePipelineBusy}
           onChange={setNormalModel}
         />
       )}
@@ -314,6 +387,7 @@ export function SceneVideoSection() {
         <input
           type="checkbox"
           checked={smoothGeometry}
+          disabled={isScenePipelineBusy}
           onChange={(e) => setSmoothGeometry(e.target.checked)}
         />
         Smooth depth &amp; normals
@@ -332,25 +406,45 @@ export function SceneVideoSection() {
             max={10}
             step={1}
             value={smoothingPasses}
+            disabled={isScenePipelineBusy}
             onChange={(e) => setSmoothingPasses(parseInt(e.target.value, 10))}
           />
         </label>
       )}
 
-      <button
-        type="button"
-        className="sidebar-action-button"
-        disabled={state.geometry.status === 'loading'}
-        onClick={() => void runAlignedFrameGeometry()}
-        title="Run monocular depth on the active frame and RANSAC-align scale and shift to the scene"
-      >
-        <Box size={13} strokeWidth={1.75} />
-        <span>
-          {state.geometry.status === 'loading'
-            ? 'Aligning Frame Depth...'
-            : `Align Frame #${activeFrameIndex + 1} Depth`}
-        </span>
-      </button>
+      {isAligning ? (
+        <button
+          type="button"
+          className="sidebar-action-button toolbar-button-busy"
+          onClick={cancelGeometry}
+        >
+          <X size={13} strokeWidth={1.75} />
+          <span>Stop Waiting</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="sidebar-action-button"
+          disabled={isScenePipelineBusy}
+          onClick={() => void runAlignedFrameGeometry()}
+          title="Run monocular depth on the active frame and RANSAC-align scale and shift to the scene"
+        >
+          <Box size={13} strokeWidth={1.75} />
+          <span>{`Align Frame #${activeFrameIndex + 1} Depth`}</span>
+        </button>
+      )}
+
+      {isAligning && (
+        <p className="inspector-empty-note" role="status">
+          Aligning frame #{activeFrameIndex + 1} depth on backend...
+        </p>
+      )}
+
+      {state.geometry.error && (
+        <p className="inspector-error-note" role="alert">
+          {state.geometry.error}
+        </p>
+      )}
 
       {activeFrameAlignment && (
         <dl className="metadata-grid">
@@ -383,7 +477,7 @@ export function SceneVideoSection() {
           models={GEOMETRY_MODELS}
           value={fusionParams.geometryModel}
           unavailable={modelAvailability?.unavailable}
-          disabled={isFusing}
+          disabled={isScenePipelineBusy}
           onChange={(m) => setFusionParams({ geometryModel: m })}
         />
 
@@ -391,7 +485,7 @@ export function SceneVideoSection() {
           <input
             type="checkbox"
             checked={fusionParams.keyframesOnly}
-            disabled={isFusing}
+            disabled={isScenePipelineBusy}
             onChange={(e) => setFusionParams({ keyframesOnly: e.target.checked })}
           />
           Fuse trusted keyframes only (Recommended)
@@ -410,7 +504,7 @@ export function SceneVideoSection() {
               max={8}
               step={1}
               value={fusionParams.frameStride}
-              disabled={isFusing}
+              disabled={isScenePipelineBusy}
               onChange={(e) => setFusionParams({ frameStride: parseInt(e.target.value, 10) })}
             />
           </label>
@@ -431,7 +525,7 @@ export function SceneVideoSection() {
                 max={12}
                 step={1}
                 value={fusionParams.sourceViews}
-                disabled={isFusing}
+                disabled={isScenePipelineBusy}
                 onChange={(e) => {
                   const sourceViews = parseInt(e.target.value, 10);
                   setFusionParams({
@@ -454,7 +548,7 @@ export function SceneVideoSection() {
                 max={fusionParams.sourceViews}
                 step={1}
                 value={fusionParams.minValidViews}
-                disabled={isFusing}
+                disabled={isScenePipelineBusy}
                 onChange={(e) => setFusionParams({ minValidViews: parseInt(e.target.value, 10) })}
               />
             </label>
@@ -471,7 +565,7 @@ export function SceneVideoSection() {
                 max={8}
                 step={0.25}
                 value={fusionParams.maxReprojErrorPx}
-                disabled={isFusing}
+                disabled={isScenePipelineBusy}
                 onChange={(e) => setFusionParams({ maxReprojErrorPx: parseFloat(e.target.value) })}
               />
             </label>
@@ -488,7 +582,7 @@ export function SceneVideoSection() {
                 max={25}
                 step={0.5}
                 value={fusionParams.max3dDistPct}
-                disabled={isFusing}
+                disabled={isScenePipelineBusy}
                 onChange={(e) => setFusionParams({ max3dDistPct: parseFloat(e.target.value) })}
               />
             </label>
@@ -497,7 +591,7 @@ export function SceneVideoSection() {
               <input
                 type="checkbox"
                 checked={fusionParams.refineNormals}
-                disabled={isFusing}
+                disabled={isScenePipelineBusy}
                 onChange={(e) => setFusionParams({ refineNormals: e.target.checked })}
               />
               Refine per-frame normals
@@ -509,7 +603,7 @@ export function SceneVideoSection() {
                 models={NORMAL_MODELS}
                 value={fusionParams.normalModel}
                 unavailable={modelAvailability?.unavailable}
-                disabled={isFusing}
+                disabled={isScenePipelineBusy}
                 onChange={(m) => setFusionParams({ normalModel: m })}
               />
             )}
@@ -526,7 +620,7 @@ export function SceneVideoSection() {
                 max={10}
                 step={1}
                 value={fusionParams.smoothIterations}
-                disabled={isFusing}
+                disabled={isScenePipelineBusy}
                 onChange={(e) =>
                   setFusionParams({ smoothIterations: parseInt(e.target.value, 10) })
                 }
@@ -548,6 +642,7 @@ export function SceneVideoSection() {
           <button
             type="button"
             className="sidebar-action-button"
+            disabled={isScenePipelineBusy}
             onClick={() => void runVideoDepthFusion()}
           >
             <Layers size={13} strokeWidth={1.75} />
@@ -594,7 +689,7 @@ export function SceneVideoSection() {
           <select
             className="inspector-select"
             value={selectedUiMeshMethod}
-            disabled={isMeshing}
+            disabled={isScenePipelineBusy}
             onChange={(e) => setMeshParams({ method: e.target.value as MeshMethod })}
           >
             <option value="poisson">Screened Poisson (Recommended)</option>
@@ -613,7 +708,7 @@ export function SceneVideoSection() {
               <select
                 className="inspector-select"
                 value={meshParams.engine}
-                disabled={isMeshing}
+                disabled={isScenePipelineBusy}
                 onChange={(e) => setMeshParams({ engine: e.target.value as MeshEngine })}
               >
                 <option value="auto">Auto</option>
@@ -636,7 +731,7 @@ export function SceneVideoSection() {
                 max={256}
                 step={16}
                 value={meshParams.targetGridDim}
-                disabled={isMeshing}
+                disabled={isScenePipelineBusy}
                 onChange={(e) => setMeshParams({ targetGridDim: parseInt(e.target.value, 10) })}
               />
             </label>
@@ -654,7 +749,7 @@ export function SceneVideoSection() {
                   max={6.0}
                   step={0.5}
                   value={meshParams.sdfTruncVoxels}
-                  disabled={isMeshing}
+                  disabled={isScenePipelineBusy}
                   onChange={(e) => setMeshParams({ sdfTruncVoxels: parseFloat(e.target.value) })}
                 />
               </label>
@@ -672,7 +767,7 @@ export function SceneVideoSection() {
                     max={10}
                     step={1}
                     value={meshParams.poissonDepth}
-                    disabled={isMeshing}
+                    disabled={isScenePipelineBusy}
                     onChange={(e) => setMeshParams({ poissonDepth: parseInt(e.target.value, 10) })}
                   />
                 </label>
@@ -690,7 +785,7 @@ export function SceneVideoSection() {
                     max={0.3}
                     step={0.02}
                     value={meshParams.densityTrimQuantile}
-                    disabled={isMeshing}
+                    disabled={isScenePipelineBusy}
                     onChange={(e) =>
                       setMeshParams({ densityTrimQuantile: parseFloat(e.target.value) })
                     }
@@ -701,15 +796,32 @@ export function SceneVideoSection() {
           </div>
         </details>
 
-        <button
-          type="button"
-          className="sidebar-action-button"
-          disabled={isMeshing}
-          onClick={() => void buildVideoMesh()}
-        >
-          <Box size={13} strokeWidth={1.75} />
-          <span>{isMeshing ? 'Building 3D Mesh...' : 'Build 3D Mesh'}</span>
-        </button>
+        {isMeshing ? (
+          <button
+            type="button"
+            className="sidebar-action-button toolbar-button-busy"
+            onClick={cancelVideoMesh}
+          >
+            <X size={13} strokeWidth={1.75} />
+            <span>Stop Waiting</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="sidebar-action-button"
+            disabled={isScenePipelineBusy}
+            onClick={() => void buildVideoMesh()}
+          >
+            <Box size={13} strokeWidth={1.75} />
+            <span>Build 3D Mesh</span>
+          </button>
+        )}
+
+        {isMeshing && (
+          <p className="inspector-empty-note" role="status">
+            Building 3D mesh on backend...
+          </p>
+        )}
 
         {meshError && (
           <p className="inspector-error-note" role="alert">
@@ -833,11 +945,16 @@ export function SceneVideoSection() {
                   <button
                     type="button"
                     className="sidebar-action-button is-active"
+                    disabled={isScenePipelineBusy}
                     onClick={() => void enterVideoStillFrame(activeFrameIndex)}
                     title="Pause on current frame to use photo Brush, Eraser, Artwork, and Lighting"
                   >
                     <Paintbrush size={13} strokeWidth={1.75} />
-                    <span>Edit Paused Frame (Brush &amp; Art)</span>
+                    <span>
+                      {isPreparingStillFrame
+                        ? 'Loading Paused Frame...'
+                        : 'Edit Paused Frame (Brush & Art)'}
+                    </span>
                   </button>
 
                   <button
@@ -907,6 +1024,7 @@ export function SceneVideoSection() {
                   type="button"
                   role="tab"
                   aria-selected={isFastFrameMode}
+                  disabled={isScenePipelineBusy}
                   className={`studio-mode-card ${isFastFrameMode ? 'is-active' : ''}`}
                   onClick={() => setVideoGeometryMode('aligned_mono')}
                 >
@@ -917,6 +1035,7 @@ export function SceneVideoSection() {
                   type="button"
                   role="tab"
                   aria-selected={!isFastFrameMode}
+                  disabled={isScenePipelineBusy}
                   className={`studio-mode-card ${!isFastFrameMode ? 'is-active' : ''}`}
                   onClick={() =>
                     setVideoGeometryMode(mesh ? 'mesh' : fusion ? 'fused' : 'projected')
@@ -958,7 +1077,7 @@ export function SceneVideoSection() {
                 <select
                   className="inspector-select"
                   value={occlusionStride}
-                  disabled={occlusionStatus === 'loading'}
+                  disabled={isScenePipelineBusy}
                   onChange={(e) => setOcclusionStride(parseInt(e.target.value, 10))}
                 >
                   <option value={1}>Every frame (highest quality)</option>
@@ -967,7 +1086,7 @@ export function SceneVideoSection() {
                 </select>
               </label>
 
-              {occlusionStatus === 'loading' ? (
+              {isOccluding ? (
                 <button
                   type="button"
                   className="sidebar-action-button toolbar-button-busy"
@@ -980,6 +1099,7 @@ export function SceneVideoSection() {
                 <button
                   type="button"
                   className="sidebar-action-button"
+                  disabled={isScenePipelineBusy}
                   onClick={() =>
                     void runVideoDynamicOcclusion({ frameStride: occlusionStride, maxWidth: 384 })
                   }

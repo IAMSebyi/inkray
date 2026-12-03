@@ -24,6 +24,7 @@ export function VideoObjectsSection() {
   const {
     state,
     modelAvailability,
+    isPreparingStillFrame,
     openArtworkEditor,
     enterVideoStillFrame,
     removeVideoFrameSession,
@@ -47,6 +48,10 @@ export function VideoObjectsSection() {
   const {
     data: video,
     reconstruction,
+    reconstructionStatus,
+    fusionStatus,
+    meshStatus,
+    occlusionStatus,
     placements,
     activePlacementId,
     activeFrameIndex,
@@ -62,6 +67,14 @@ export function VideoObjectsSection() {
   if (!video || !reconstruction) {
     return null;
   }
+
+  const isSceneBusy =
+    reconstructionStatus === 'loading' ||
+    fusionStatus === 'loading' ||
+    meshStatus === 'loading' ||
+    occlusionStatus === 'loading' ||
+    state.geometry.status === 'loading' ||
+    isPreparingStillFrame;
 
   const sessions = Object.values(frameEditSessions).sort((a, b) => a.frameIndex - b.frameIndex);
   const totalCount = placements.length + sessions.length;
@@ -356,7 +369,7 @@ export function VideoObjectsSection() {
                   <select
                     className="inspector-select"
                     value={trackerBackend}
-                    disabled={isTrackingActive}
+                    disabled={isTrackingActive || isSceneBusy}
                     onChange={(e) => setTrackerBackend(e.target.value as PointTrackerBackend)}
                   >
                     <option value="auto">
@@ -373,7 +386,7 @@ export function VideoObjectsSection() {
                   <button
                     type="button"
                     className="sidebar-action-button"
-                    disabled={isTrackingActive}
+                    disabled={isTrackingActive || isSceneBusy}
                     onClick={() =>
                       void trackVideoPlacementSurface(
                         activePlacement.id,
@@ -389,7 +402,7 @@ export function VideoObjectsSection() {
                   <button
                     type="button"
                     className="sidebar-action-button"
-                    disabled={isTrackingActive}
+                    disabled={isTrackingActive || isSceneBusy}
                     onClick={() =>
                       void trackVideoPlacementSurface(
                         activePlacement.id,
@@ -416,6 +429,7 @@ export function VideoObjectsSection() {
                     <button
                       type="button"
                       className="surface-icon-button"
+                      disabled={isTrackingActive || isSceneBusy}
                       onClick={() => clearVideoPlacementTracking(activePlacement.id)}
                       title="Reset surface motion tracking"
                       aria-label="Reset surface motion tracking"
@@ -508,6 +522,7 @@ export function VideoObjectsSection() {
                       <button
                         type="button"
                         className="surface-icon-button"
+                        disabled={isSceneBusy}
                         onClick={() => void enterVideoStillFrame(session.frameIndex)}
                         title={`Edit frame ${session.frameIndex + 1}`}
                         aria-label={`Edit frame ${session.frameIndex + 1}`}

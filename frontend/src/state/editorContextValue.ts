@@ -131,6 +131,7 @@ export interface EditorContextValue {
   setVideoBackend: (backend: VideoModel) => void;
   setVideoPoseMode: (poseMode: PoseMode) => void;
   setVideoGeometryMode: (mode: VideoGeometryMode) => void;
+  isPreparingStillFrame: boolean;
   enterVideoStillFrame: (
     frameIndex?: number,
     options?: { activateTool?: EditorTool; preferAlignedMono?: boolean },
@@ -143,6 +144,7 @@ export interface EditorContextValue {
   cancelVideoDepthFusion: () => void;
   setMeshParams: (patch: Partial<MeshBuildParams>) => void;
   buildVideoMesh: () => Promise<void>;
+  cancelVideoMesh: () => void;
   loadVideoKeyframeDepth: (frameIndex: number) => Promise<void>;
   selectVideoSurfaceAtPoint: (imagePoint: Point2D) => Promise<void>;
   clearVideoSurfaceSelection: () => void;

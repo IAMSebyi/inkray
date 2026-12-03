@@ -64,6 +64,7 @@ function InkrayMark() {
 export function TopToolbar() {
   const {
     state,
+    isPreparingStillFrame,
     openFilePicker,
     openVideoFilePicker,
     openArtworkEditor,
@@ -94,7 +95,15 @@ export function TopToolbar() {
   const activeArtwork = PaintDocument.getActiveArtwork(state.paint);
   const geometryData = state.geometry.data;
   const hasGeometry = geometryData !== null;
-  const isGeneratingGeometry = state.geometry.status === 'loading';
+  const isGeneratingGeometry =
+    state.geometry.status === 'loading' ||
+    (state.video.isEditingStillFrame && isPreparingStillFrame);
+  const isVideoPipelineBusy =
+    state.video.isEditingStillFrame &&
+    (state.video.reconstructionStatus === 'loading' ||
+      state.video.fusionStatus === 'loading' ||
+      state.video.meshStatus === 'loading' ||
+      state.video.occlusionStatus === 'loading');
   const appearanceData = state.appearance.data;
   const hasAppearance = appearanceData !== null;
   const isGeneratingAppearance = state.appearance.status === 'loading';
@@ -186,7 +195,7 @@ export function TopToolbar() {
                 void generateGeometry();
               })
             }
-            disabled={!hasImage || state.isLoading}
+            disabled={!hasImage || state.isLoading || isVideoPipelineBusy}
             title={`Infer 3D geometry with ${GEOMETRY_MODELS[geometryModel]}`}
           >
             <Box size={14} strokeWidth={1.75} />
@@ -215,7 +224,7 @@ export function TopToolbar() {
                 void generateAppearance();
               })
             }
-            disabled={!hasImage || state.isLoading}
+            disabled={!hasImage || state.isLoading || isVideoPipelineBusy}
             title={`Estimate appearance with ${APPEARANCE_MODELS[appearanceModel]}`}
           >
             <SunMedium size={14} strokeWidth={1.75} />

@@ -206,6 +206,7 @@ export type EditorAction =
   | { type: 'VIDEO_MESH_START'; reconstructionId: string }
   | { type: 'VIDEO_MESH_SUCCESS'; reconstructionId: string; mesh: VideoReconstructedMesh }
   | { type: 'VIDEO_MESH_ERROR'; reconstructionId: string; message: string }
+  | { type: 'VIDEO_MESH_CANCEL' }
   | { type: 'VIDEO_TRACKING_START'; placementId: string }
   | { type: 'VIDEO_TRACKING_SUCCESS'; placementId: string; tracking: VideoPlacementTracking }
   | { type: 'VIDEO_TRACKING_ERROR'; placementId: string; message: string }
@@ -1374,6 +1375,19 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
           reconstructionStatus: 'loading',
           reconstructionError: null,
           job: null,
+          keyframePreviewStatus: state.video.keyframePreview ? 'ready' : 'idle',
+          keyframePreviewError: null,
+          fusionStatus: state.video.fusion ? 'ready' : 'idle',
+          fusionJob: null,
+          fusionError: null,
+          meshStatus: state.video.mesh ? 'ready' : 'idle',
+          meshError: null,
+          occlusionStatus: state.video.occlusion ? 'ready' : 'idle',
+          occlusionJob: null,
+          occlusionError: null,
+          trackingStatus: 'idle',
+          trackingPlacementId: null,
+          trackingError: null,
         },
       };
 
@@ -1904,6 +1918,16 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
           ...state.video,
           meshStatus: state.video.mesh ? 'ready' : 'error',
           meshError: action.message,
+        },
+      };
+
+    case 'VIDEO_MESH_CANCEL':
+      return {
+        ...state,
+        video: {
+          ...state.video,
+          meshStatus: state.video.mesh ? 'ready' : 'idle',
+          meshError: null,
         },
       };
 

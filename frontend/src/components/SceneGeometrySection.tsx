@@ -23,6 +23,7 @@ function geometryLabel(result: GeometryData): string {
 export function SceneGeometrySection() {
   const {
     state,
+    isPreparingStillFrame,
     geometryModel,
     setGeometryModel,
     modelAvailability,
@@ -46,7 +47,15 @@ export function SceneGeometrySection() {
   const candidates = state.geometryResults.filter(
     (result) => result.metadata.id !== active?.metadata.id,
   );
-  const running = status === 'loading';
+  const running =
+    status === 'loading' || (state.video.isEditingStillFrame && isPreparingStillFrame);
+  const isVideoSceneBusy =
+    state.video.isEditingStillFrame &&
+    (state.video.reconstructionStatus === 'loading' ||
+      state.video.fusionStatus === 'loading' ||
+      state.video.meshStatus === 'loading' ||
+      state.video.occlusionStatus === 'loading');
+  const controlsDisabled = running || isVideoSceneBusy;
   const viewingDifference = state.viewMode === 'depth-difference';
   const locked = candidates.length > 0 && hasGeometryDependentEdits(state.paint);
   const comparison = geometryComparison;
@@ -68,14 +77,14 @@ export function SceneGeometrySection() {
             models={GEOMETRY_MODELS}
             value={geometryModel}
             unavailable={modelAvailability?.unavailable}
-            disabled={running}
+            disabled={controlsDisabled}
             onChange={setGeometryModel}
           />
           <label className="inspector-checkbox-row">
             <input
               type="checkbox"
               checked={refineGeometryNormals}
-              disabled={running}
+              disabled={controlsDisabled}
               onChange={(event) => setRefineGeometryNormals(event.target.checked)}
             />
             Refine depth with normals
@@ -86,7 +95,7 @@ export function SceneGeometrySection() {
               models={NORMAL_MODELS}
               value={normalModel}
               unavailable={modelAvailability?.unavailable}
-              disabled={running}
+              disabled={controlsDisabled}
               onChange={setNormalModel}
             />
           )}
@@ -94,7 +103,7 @@ export function SceneGeometrySection() {
             <input
               type="checkbox"
               checked={smoothGeometry}
-              disabled={running}
+              disabled={controlsDisabled}
               onChange={(event) => setSmoothGeometry(event.target.checked)}
             />
             Smooth depth &amp; normals
@@ -112,7 +121,7 @@ export function SceneGeometrySection() {
                 max={6}
                 step={1}
                 value={smoothingPasses}
-                disabled={running}
+                disabled={controlsDisabled}
                 onChange={(event) => setSmoothingPasses(parseInt(event.target.value, 10))}
               />
             </label>
@@ -129,7 +138,7 @@ export function SceneGeometrySection() {
             <button
               type="button"
               className="sidebar-action-button"
-              disabled={state.isLoading}
+              disabled={state.isLoading || isVideoSceneBusy}
               onClick={() => void generateGeometry()}
             >
               <Box size={13} strokeWidth={1.75} /> Run Geometry Model

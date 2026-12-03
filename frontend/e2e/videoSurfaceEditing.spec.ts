@@ -331,7 +331,7 @@ test('runs video surface selection, artwork anchoring, timeline scrubbing, and c
 
   // Artwork appears cleanly in Scene Objects and inspector controls are visible
   await expect(page.getByLabel('Placed video artworks')).toContainText('Artwork 1 #1');
-  await expect(page.getByRole('checkbox', { name: 'Static depth occlusion' })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'Depth occlusion' })).toBeChecked();
 
   // Scrub timeline forward onto intermediate frame 2 and verify placement stays active
   await page.getByRole('button', { name: 'Next frame' }).click();

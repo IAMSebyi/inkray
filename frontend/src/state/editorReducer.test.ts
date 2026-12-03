@@ -1164,5 +1164,19 @@ describe('video and reconstruction state transitions', () => {
     expect(state.video.backend).toBe('colmap');
     state = editorReducer(state, { type: 'VIDEO_OCCLUSION_TOGGLE', enabled: false });
     expect(state.video.occlusionEnabled).toBe(false);
+
+    // Starting mesh generation and cancelling resets meshStatus cleanly; starting recon clears stale sub-job busy flags
+    const reconId = reconB.metadata.reconstruction_id;
+    state = editorReducer(state, { type: 'VIDEO_MESH_START', reconstructionId: reconId });
+    expect(state.video.meshStatus).toBe('loading');
+    state = editorReducer(state, { type: 'VIDEO_MESH_CANCEL' });
+    expect(state.video.meshStatus).toBe('idle');
+
+    state = editorReducer(state, { type: 'VIDEO_FUSION_START', reconstructionId: reconId });
+    state = editorReducer(state, { type: 'VIDEO_OCCLUSION_START', reconstructionId: reconId });
+    state = editorReducer(state, { type: 'VIDEO_RECON_START', videoId: 'vid_nav' });
+    expect(state.video.reconstructionStatus).toBe('loading');
+    expect(state.video.fusionStatus).toBe('idle');
+    expect(state.video.occlusionStatus).toBe('idle');
   });
 });

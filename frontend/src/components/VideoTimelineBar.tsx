@@ -11,6 +11,7 @@ function formatTimestamp(sec: number): string {
 export function VideoTimelineBar() {
   const {
     state,
+    isPreparingStillFrame,
     setVideoFrameIndex,
     setVideoPlaying,
     enterVideoStillFrame,
@@ -23,9 +24,21 @@ export function VideoTimelineBar() {
     isEditingStillFrame,
     keyframePreview,
     reconstruction,
+    reconstructionStatus,
+    fusionStatus,
+    meshStatus,
+    occlusionStatus,
     frameEditSessions,
   } = state.video;
   if (!video) return null;
+
+  const isVideoBusy =
+    reconstructionStatus === 'loading' ||
+    fusionStatus === 'loading' ||
+    meshStatus === 'loading' ||
+    occlusionStatus === 'loading' ||
+    state.geometry.status === 'loading' ||
+    isPreparingStillFrame;
 
   const { frames, frame_count: frameCount, duration_sec: durationSec } = video.metadata;
   const maxIndex = Math.max(0, frameCount - 1);
@@ -122,11 +135,12 @@ export function VideoTimelineBar() {
           <button
             type="button"
             className="toolbar-button"
+            disabled={isVideoBusy}
             onClick={() => void enterVideoStillFrame(activeFrameIndex)}
             title="Open paused frame with full photo Brush, Artwork, and Lighting tools"
           >
             <Paintbrush size={12} strokeWidth={1.75} />
-            <span>Edit Frame</span>
+            <span>{isPreparingStillFrame ? 'Loading Frame...' : 'Edit Frame'}</span>
           </button>
         )}
       </div>
