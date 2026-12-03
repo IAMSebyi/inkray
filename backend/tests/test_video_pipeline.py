@@ -288,3 +288,24 @@ def test_video_store_and_decoder_zero_caps_allow_unbounded_inputs(tmp_path: Path
     )
     with pytest.raises(VideoValidationError):
         capped_store.ingest_bytes(raw_mp4, "too_many_frames.mp4")
+
+
+def test_stream_rotation_supports_uppercase_and_empty_coded_side_data() -> None:
+    from types import SimpleNamespace
+
+    from app.video.decoder import _extract_stream_rotation_deg
+
+    mat90 = struct.pack("9i", 0, -65536, 0, 65536, 0, 0, 0, 0, 1073741824)
+    stream_upper = SimpleNamespace(
+        codec_context=SimpleNamespace(coded_side_data={}),
+        side_data={"DISPLAYMATRIX": mat90},
+        metadata={},
+    )
+    assert _extract_stream_rotation_deg(stream_upper) == 90  # type: ignore[arg-type]
+
+    stream_meta = SimpleNamespace(
+        codec_context=SimpleNamespace(coded_side_data={}),
+        side_data=None,
+        metadata={"rotate": "270"},
+    )
+    assert _extract_stream_rotation_deg(stream_meta) == 270  # type: ignore[arg-type]

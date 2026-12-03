@@ -17,18 +17,51 @@ from app.video.models import (
 )
 
 
-def _extract_rotation_deg(stream: av.video.stream.VideoStream) -> int:
-    side_data = getattr(getattr(stream, "codec_context", None), "coded_side_data", None)
-    if side_data is None:
-        side_data = getattr(stream, "side_data", None)
+def _rotation_from_display_matrix_bytes(raw: bytes) -> int | None:
+    if len(raw) != 36:
+        return None
+    a, _b, _, c, _d, _, _, _, _ = struct.unpack("9i", raw)
+    if math.hypot(a, c) <= 0:
+        return None
+    deg = round(math.degrees(math.atan2(c, a)))
+    return int((round(deg / 90.0) * 90) % 360)
 
-    if side_data is not None and "display_matrix" in side_data:
-        raw = bytes(side_data["display_matrix"])
-        if len(raw) == 36:
-            a, _b, _, c, _d, _, _, _, _ = struct.unpack("9i", raw)
-            if math.hypot(a, c) > 0:
-                deg = round(math.degrees(math.atan2(c, a)))
-                return int((round(deg / 90.0) * 90) % 360)
+
+def _rotation_from_side_data_mapping(side_data: object) -> int | None:
+    if side_data is None:
+        return None
+    if hasattr(side_data, "items"):
+        pairs = list(side_data.items())
+    elif hasattr(side_data, "__iter__"):
+        pairs = [(getattr(item, "type", ""), item) for item in side_data]
+    else:
+        return None
+    for key, val in pairs:
+        key_name = getattr(key, "name", None) or str(key)
+        normalized = key_name.lower().replace("_", "").replace(" ", "")
+        if "displaymatrix" not in normalized:
+            continue
+        try:
+            raw = bytes(memoryview(val)) if not isinstance(val, (bytes, bytearray)) else bytes(val)
+        except (TypeError, BufferError):
+            try:
+                raw = bytes(val)
+            except TypeError:
+                raw = b""
+        rot = _rotation_from_display_matrix_bytes(raw)
+        if rot is not None:
+            return rot
+    return None
+
+
+def _extract_stream_rotation_deg(stream: av.video.stream.VideoStream) -> int:
+    for candidate in (
+        getattr(getattr(stream, "codec_context", None), "coded_side_data", None),
+        getattr(stream, "side_data", None),
+    ):
+        rot = _rotation_from_side_data_mapping(candidate)
+        if rot is not None:
+            return rot
 
     rotate_tag = stream.metadata.get("rotate")
     if rotate_tag is not None:
@@ -38,6 +71,25 @@ def _extract_rotation_deg(stream: av.video.stream.VideoStream) -> int:
         except ValueError:
             pass
 
+    return 0
+
+
+def _probe_first_frame_rotation(path: Path) -> int:
+    try:
+        with av.open(str(path)) as container:
+            video_streams = [s for s in container.streams if s.type == "video"]
+            if not video_streams:
+                return 0
+            stream = video_streams[0]
+            frame = next(container.decode(stream))
+            rot = _rotation_from_side_data_mapping(getattr(frame, "side_data", None))
+            if rot is not None:
+                return rot
+            frame_rot = getattr(frame, "rotation", None)
+            if isinstance(frame_rot, (int, float)) and not math.isnan(float(frame_rot)):
+                return int((round(float(frame_rot) / 90.0) * 90) % 360)
+    except (FFmpegError, OSError, StopIteration):
+        return 0
     return 0
 
 
@@ -138,17 +190,7 @@ class PyAVVideoDecoder:
                 if coded_w <= 0 or coded_h <= 0:
                     raise VideoValidationError("Video stream has invalid dimensions.")
 
-                rotation_deg = _extract_rotation_deg(stream)
-                display_w, display_h = (
-                    (coded_h, coded_w)
-                    if rotation_deg in (90, 270)
-                    else (coded_w, coded_h)
-                )
-                proc_w, proc_h = compute_inference_size(
-                    display_w,
-                    display_h,
-                    max_dimension,
-                )
+                rotation_deg = _extract_stream_rotation_deg(stream)
 
                 time_base = float(stream.time_base) if stream.time_base else 0.0
                 avg_rate = float(stream.average_rate) if stream.average_rate else 30.0
@@ -160,6 +202,20 @@ class PyAVVideoDecoder:
                 raw_timing = _read_packet_timing(container, stream)
         except (FFmpegError, OSError) as exc:
             raise VideoDecodeError(f"Failed to inspect video: {exc}") from exc
+
+        if rotation_deg == 0:
+            rotation_deg = _probe_first_frame_rotation(path)
+
+        display_w, display_h = (
+            (coded_h, coded_w)
+            if rotation_deg in (90, 270)
+            else (coded_w, coded_h)
+        )
+        proc_w, proc_h = compute_inference_size(
+            display_w,
+            display_h,
+            max_dimension,
+        )
 
         if raw_timing is None:
             try:

@@ -83,6 +83,10 @@ def test_vipe_runner_resolution_and_wsl_path_mapping(monkeypatch: pytest.MonkeyP
     assert runner is not None
     mapped = _to_runner_path(runner, Path("D:/inkray/backend/clip.mp4"))
     assert mapped == "/mnt/d/inkray/backend/clip.mp4"
+    assert (
+        _to_runner_path([r"C:\Windows\System32\wsl.exe", "vipe"], Path("C:\\work\\clip.mp4"))
+        == "/mnt/c/work/clip.mp4"
+    )
 
 
 def test_load_vipe_artifacts_parses_pose_and_intrinsics_shapes(tmp_path: Path) -> None:

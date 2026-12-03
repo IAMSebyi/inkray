@@ -7,7 +7,7 @@ from fractions import Fraction
 import importlib.util
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import shlex
 import shutil
 import subprocess
@@ -147,10 +147,24 @@ def resolve_vipe_runner(command_override: str = "") -> list[str] | None:
 
 
 def _uses_wsl(runner: Sequence[str]) -> bool:
-    return bool(runner) and Path(runner[0]).stem.lower() == "wsl"
+    if not runner:
+        return False
+    head = runner[0]
+    return PureWindowsPath(head).stem.lower() == "wsl" or Path(head).stem.lower() == "wsl"
 
 
 def _to_runner_path(runner: Sequence[str], path: Path) -> str:
+    raw = str(path)
+    win = PureWindowsPath(raw)
+    if win.drive:
+        if _uses_wsl(runner):
+            drive = win.drive.rstrip(":").lower()
+            tail = win.as_posix()[len(win.drive) :]
+            if not tail.startswith("/"):
+                tail = f"/{tail}"
+            return f"/mnt/{drive}{tail}"
+        return raw
+
     resolved = path.resolve()
     if _uses_wsl(runner):
         drive = resolved.drive.rstrip(":").lower()
