@@ -1,0 +1,16 @@
+backend/app/video/decoder.py
+  h_af746f1f05a814 30,32-47,49-57
+backend/tests/test_video_pipeline.py
+  h_af746f1f05a814 294,297,313-337
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "47b7f60d14f19e64f63bea48d696958dcfd48540",
+  "prompts": {},
+  "humans": {
+    "h_af746f1f05a814": {
+      "author": "Iorga Sebastian George <sebyiorga95@yahoo.com>"
+    }
+  }
+}
