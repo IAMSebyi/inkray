@@ -15,6 +15,7 @@ dependencies = [
   "pillow>=10.4.0",
   "python-multipart>=0.0.12",
   "safetensors>=0.4.0",
+  "scikit-image>=0.22.0",
   "scipy>=1.11.0",
   "torch>=2.4",
   "torchvision>=0.19",
@@ -31,7 +32,6 @@ marigold-v2 = [
 ]
 iid-in-the-wild = [
   "intrinsic @ git+https://github.com/compphoto/Intrinsic.git",
-  "scikit-image>=0.22.0",
 ]
 vggt = [
   "einops>=0.7.0",
